@@ -6,15 +6,18 @@ import { type CompanyApiOptions, createCompanyApi } from "./company-api/app.ts";
 import { generateDataset } from "./company-api/dataset.ts";
 import { createConsole } from "./console/app.ts";
 import { createLoginService } from "./login/app.ts";
+import type { ClientRules } from "./login/clients.ts";
 import { newSigningKey } from "./login/keys.ts";
 import { type CompanyApi, createCompanyApiClient } from "./mcp/company-api.ts";
-import { createInstance } from "./mcp/instance.ts";
+import { announcerFor, createInstance } from "./mcp/instance.ts";
 import { type Policy, policyFromFile } from "./mcp/policy.ts";
+import type { TokenFormat } from "./mcp/tokens.ts";
 import { createProxy } from "./proxy/app.ts";
-import { configFile, readPeople } from "./shared/config-files.ts";
-import { listen } from "./shared/listen.ts";
+import { configFile, type Person, readClients, readPeople } from "./shared/config-files.ts";
+import { listen, type Tls } from "./shared/listen.ts";
 import { Signer } from "./shared/signer.ts";
 import { createTracer, NO_TRACING } from "./shared/tracing.ts";
+import { Admission } from "./store/admission.ts";
 import { CallLog } from "./store/call-log.ts";
 import { type Database, openDatabase } from "./store/database.ts";
 import type { RateLimit } from "./store/rate-limiter.ts";
@@ -30,6 +33,18 @@ export interface StackOptions {
   readOnly?: boolean;
   rateLimit?: RateLimit;
   onUpstreamRequest?: CompanyApiOptions["onRequest"];
+  /** How tokens look, when they are not the ones of this repository's login service. */
+  tokenFormat?: TokenFormat;
+  /** Replaces config/people.json, for tests that place people by group. */
+  people?: Person[];
+  /** Which apps may sign people in, and how the login service fetches their documents. */
+  clients?: ClientRules;
+  loginFetch?: typeof fetch;
+  resolveHost?: (host: string) => Promise<string[]>;
+  /** With it, the three addresses that people and their apps use speak HTTPS. */
+  tls?: Tls;
+  /** Where to announce changes that wait for somebody's approval. */
+  approvalWebhook?: string;
   /** Where to send traces, as OTLP over HTTP. */
   otlpEndpoint?: string;
   /** Lets tests put something between the server and the company API. */
@@ -69,18 +84,18 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
   const close = async () => {
     for (const step of cleanup.reverse()) await step();
   };
-  const open = async (port: number) => {
-    const listening = await listen(port);
+  const open = async (port: number, tls?: Tls) => {
+    const listening = await listen(port, undefined, tls);
     cleanup.push(listening.close);
-    return { ...listening, url: `http://127.0.0.1:${listening.port}` };
+    return { ...listening, url: `${tls ? "https" : "http"}://127.0.0.1:${listening.port}` };
   };
   try {
     const db = await openDatabase(options.databaseUrl);
     cleanup.push(() => db.close());
     const companyApi = await open(ports.companyApi);
-    const login = await open(ports.login);
-    const consoleServer = await open(ports.console);
-    const proxy = await open(ports.proxy);
+    const login = await open(ports.login, options.tls);
+    const consoleServer = await open(ports.console, options.tls);
+    const proxy = await open(ports.proxy, options.tls);
     const mcpUrl = `${proxy.url}/mcp`;
 
     companyApi.serve(
@@ -96,7 +111,10 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       createLoginService({
         issuer: login.url,
         resource: mcpUrl,
-        people: readPeople(),
+        people: options.people ?? readPeople(),
+        clients: options.clients ?? readClients(),
+        fetch: options.loginFetch,
+        resolveHost: options.resolveHost,
         password,
         signingKey,
         console: { secret: consoleSecret, redirectUri: `${consoleServer.url}/callback` },
@@ -127,6 +145,8 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
         readOnly,
         rateLimit,
         consoleUrl: consoleServer.url,
+        approvalWebhook: options.approvalWebhook,
+        tokenFormat: options.tokenFormat,
         publicUrl: mcpUrl,
         issuer: login.url,
       });
@@ -148,13 +168,22 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     const log = new CallLog(db, "console", auditKey);
     consoleServer.serve(
       createConsole({
+        db,
+        groupsClaim: options.tokenFormat?.groupsClaim,
         consoleUrl: consoleServer.url,
         issuer: login.url,
         clientSecret: consoleSecret,
         signer: new Signer(secret()),
         policy,
         ledger,
-        approvals: new Approvals({ ledger, api, policy, readOnly }),
+        approvals: new Approvals({
+          ledger,
+          api,
+          policy,
+          readOnly,
+          announce: announcerFor({ consoleUrl: consoleServer.url, approvalWebhook: options.approvalWebhook }),
+          groupsOf: (person) => new Admission(db).groupsOf(person),
+        }),
         log,
       }),
     );

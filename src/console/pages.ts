@@ -1,5 +1,6 @@
-import type { Action } from "../actions/ledger.ts";
+import { type Action, asRequest } from "../actions/ledger.ts";
 import { html, trusted } from "../shared/html.ts";
+import type { AgentKey, Connection, Suspension } from "../store/admission.ts";
 import type { CallRecord, Gate } from "../store/call-log.ts";
 
 type Html = ReturnType<typeof html>;
@@ -24,11 +25,15 @@ const STYLE = `
   dt { color: var(--quiet); } dd { margin: 0; overflow-wrap: anywhere; }
   button { font: inherit; padding: .55rem 1.1rem; border: 1px solid #1f5a41; background: #1f5a41; color: #fff; margin-right: .75rem; }
   button.plain { background: none; color: #1f5a41; } button.link { border: 0; background: none; color: inherit; padding: 0; margin: 0; text-decoration: underline; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .25rem; } td form { display: inline; margin: 0; } code { overflow-wrap: anywhere; }
+  form.row { display: flex; gap: 1rem; align-items: end; flex-wrap: wrap; } form.row label { display: grid; gap: .2rem; }
+  input:not([type=hidden]) { font: inherit; padding: .45rem; border: 1px solid #8b9690; min-width: 16rem; }
   nav.filters a { margin-right: 1rem; } nav.filters a[aria-current] { font-weight: 600; text-decoration: none; }
 `;
 
 export interface Viewer {
   person: string;
+  role: string;
   seesCallLog: boolean;
 }
 
@@ -40,7 +45,7 @@ function layout(title: string, viewer: Viewer | null, current: string, body: Htm
 <style>${trusted(STYLE)}</style></head><body>
 <header><strong>Brindlecask console</strong>${
     viewer &&
-    html`${link("/actions", "Your changes")}${viewer.seesCallLog && html`${link("/calls", "Calls")}${link("/usage", "Usage")}`}
+    html`${link("/actions", "Your changes")}${link("/approvals", "Approvals")}${link("/connections", "Your apps")}${viewer.seesCallLog && html`${link("/calls", "Calls")}${link("/usage", "Usage")}${link("/people", "People")}${link("/agents", "Agents")}`}
 <span class="quiet">${viewer.person}</span><form method="post" action="/logout"><button class="link">Sign out</button></form>`
   }</header><main>${body}</main></body></html>`.text;
 }
@@ -49,6 +54,7 @@ const time = (date: Date) => `${date.toISOString().slice(0, 19).replace("T", " "
 
 const STATUS_TEXT: Record<Action["status"], string> = {
   pending: "Waiting for your decision",
+  awaiting: "Waiting for approval by somebody with more rights",
   expired: "Expired. Nothing was changed",
   executing: "Approved, waiting for the company system",
   done: "Done",
@@ -73,27 +79,83 @@ ${actions.map(
 }`,
   );
 
-export const actionPage = (viewer: Viewer, action: Action, formToken: string) => {
+const remaining = (action: Action) => {
   const minutes = Math.max(1, Math.ceil((action.expires_at.getTime() - Date.now()) / 60_000));
+  const hours = Math.round(minutes / 60);
+  return minutes < 90 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `${hours} hours`;
+};
+
+const facts = (action: Action, mine: boolean) => html`<dl>
+${action.summary.lines.map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}
+${
+  mine
+    ? html`<dt>Prepared</dt><dd>${time(action.created_at)}, by an assistant on your behalf</dd>`
+    : html`<dt>Asked for by</dt><dd>${action.person}, ${action.requested_at && time(action.requested_at)}</dd>`
+}
+${
+  action.decided_at &&
+  html`<dt>Decided</dt><dd>${time(action.decided_at)}, ${action.approver ? `by ${action.approver}` : action.decided_via === "client form" ? "in your assistant" : "on this page"}</dd>`
+}
+${action.result && Object.entries(action.result).map(([name, value]) => html`<dt>${name}</dt><dd>${value}</dd>`)}</dl>`;
+
+/** The page for the person who asked. */
+export const actionPage = (viewer: Viewer, action: Action, formToken: string) => {
+  const shown = action.needs_approver ? asRequest(action.summary) : action.summary;
+  const form = (buttons: Html) =>
+    html`<form method="post" action="/actions/${action.id}"><input type="hidden" name="token" value="${formToken}">${buttons}</form>`;
   return layout(
-    action.summary.title,
+    shown.title,
     viewer,
     "/actions",
-    html`<section class="slip"><h1>${action.summary.title}${action.status === "pending" && "?"}</h1>
-<dl>${action.summary.lines.map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}
-<dt>Prepared</dt><dd>${time(action.created_at)}, by an assistant on your behalf</dd>
-${action.decided_at && html`<dt>Decided</dt><dd>${time(action.decided_at)}, ${action.decided_via === "client form" ? "in your assistant" : "on this page"}</dd>`}
-${action.result && Object.entries(action.result).map(([name, value]) => html`<dt>${name}</dt><dd>${value}</dd>`)}</dl>
+    html`<section class="slip"><h1>${action.status === "pending" ? `${shown.title}?` : action.summary.title}</h1>
+${facts(action, true)}
 ${
   action.status === "pending"
-    ? html`<form method="post" action="/actions/${action.id}"><input type="hidden" name="token" value="${formToken}">
-<button name="decision" value="approve">${action.summary.approve_label}</button>
-<button class="plain" name="decision" value="reject">Reject</button></form>
-<p class="quiet">If you did not ask for this, reject it. It expires in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.</p>`
-    : html`<p role="status"><strong>${STATUS_TEXT[action.status]}.</strong> ${action.failure}</p>`
+    ? html`${form(html`<button name="decision" value="approve">${shown.approve_label}</button>
+<button class="plain" name="decision" value="reject">Reject</button>`)}
+<p class="quiet">If you did not ask for this, reject it. It expires in ${remaining(action)}.</p>`
+    : action.status === "awaiting"
+      ? html`<p role="status"><strong>${STATUS_TEXT.awaiting}.</strong> They have ${remaining(action)}.</p>
+${form(html`<button class="plain" name="decision" value="reject">Take it back</button>`)}`
+      : html`<p role="status"><strong>${STATUS_TEXT[action.status]}.</strong> ${action.failure}</p>`
 }</section>`,
   );
 };
+
+export const approvalsPage = (viewer: Viewer, actions: Action[]) =>
+  layout(
+    "Approvals",
+    viewer,
+    "/approvals",
+    html`<h1>Approvals</h1><p class="quiet">Changes that colleagues asked for and may not make alone. You see the ones that you could make yourself.</p>
+${
+  actions.length === 0
+    ? html`<p>Nothing waits for you. A request shows up here when a colleague asks for more than their own limit allows.</p>`
+    : html`<table><thead><tr><th>Asked for</th><th>By</th><th>Change</th></tr></thead><tbody>
+${actions.map(
+  (a) => html`<tr><td class="nowrap">${a.requested_at && time(a.requested_at)}</td><td>${a.person}</td>
+<td><a href="/approvals/${a.id}">${a.summary.title}</a></td></tr>`,
+)}</tbody></table>`
+}`,
+  );
+
+/** The page for somebody who is asked to approve what a colleague may not do alone. */
+export const approvalPage = (viewer: Viewer, action: Action, formToken: string) =>
+  layout(
+    action.summary.title,
+    viewer,
+    "/approvals",
+    html`<section class="slip"><h1>${action.summary.title}${action.status === "awaiting" && "?"}</h1>
+${facts(action, false)}
+${
+  action.status === "awaiting"
+    ? html`<form method="post" action="/approvals/${action.id}"><input type="hidden" name="token" value="${formToken}">
+<button name="decision" value="approve">${action.summary.approve_label}</button>
+<button class="plain" name="decision" value="reject">Reject</button></form>
+<p class="quiet">${action.person} asked for this and may not do it alone. If you approve, it happens at once, in their name and with yours as the approver. It expires in ${remaining(action)}.</p>`
+    : html`<p role="status"><strong>${STATUS_TEXT[action.status]}.</strong> ${action.failure}</p>`
+}</section>`,
+  );
 
 /** The checks as the log shows them. A refusal over arguments is made where the records are looked at. */
 const TRACK: { gate: Gate; label: string }[] = [
@@ -188,6 +250,99 @@ ${rows.map(
   (r) => html`<tr><td><a href="/calls?person=${encodeURIComponent(r.person)}">${r.person}</a></td>
 ${[r.calls, r.denied, r.limited, r.writes, r.median_ms].map((n) => html`<td class="number">${n.toLocaleString("en-US")}</td>`)}</tr>`,
 )}</tbody></table>`
+}`,
+  );
+
+const hidden = (token: string, fields: Record<string, string>) =>
+  html`<input type="hidden" name="token" value="${token}">${Object.entries(fields).map(
+    ([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`,
+  )}`;
+
+export const connectionsPage = (viewer: Viewer, connections: Connection[], token: string) =>
+  layout(
+    "Your apps",
+    viewer,
+    "/connections",
+    html`<h1>Your apps</h1><p class="quiet">Apps that have used this server in your name. The name is what the app calls itself. A disconnected app is refused at once, whatever sign-in it still holds.</p>
+${
+  connections.length === 0
+    ? html`<p>No app has acted for you yet. One shows up here the first time it does.</p>`
+    : html`<table><thead><tr><th>App</th><th>First used</th><th>Last used</th><th></th></tr></thead><tbody>
+${connections.map(
+  (c) => html`<tr><td>${c.client_name}<br><span class="quiet">${c.client_id}</span></td>
+<td class="nowrap">${time(c.first_seen)}</td><td class="nowrap">${time(c.last_seen)}</td>
+<td><form method="post" action="/connections">${hidden(token, { client_id: c.client_id })}${
+    c.blocked_at
+      ? html`<span class="stopped">Disconnected</span> <button class="link" name="decision" value="allow">Allow again</button>`
+      : html`<button class="plain" name="decision" value="disconnect">Disconnect</button>`
+  }</form></td></tr>`,
+)}</tbody></table>`
+}`,
+  );
+
+export const peoplePage = (
+  viewer: Viewer,
+  people: { person: string; role: string; regions: readonly string[]; suspension?: Suspension }[],
+  token: string,
+) =>
+  layout(
+    "People",
+    viewer,
+    "/people",
+    html`<h1>People</h1><p class="quiet">Who the policy lets in. Suspending somebody shuts them out from the next request on, whatever the policy and the login service say, until it is lifted here.</p>
+<table><thead><tr><th>Who</th><th>Role</th><th>Regions</th><th>Status</th></tr></thead><tbody>
+${people.map(
+  (p) => html`<tr><td>${p.person}</td><td>${p.role}</td><td>${p.regions.join(", ")}</td>
+<td>${
+    p.suspension
+      ? html`<span class="stopped">Suspended</span> ${time(p.suspension.suspended_at)} by ${p.suspension.suspended_by}: ${p.suspension.reason}
+<form method="post" action="/people">${hidden(token, { person: p.person })}<button class="link" name="decision" value="reinstate">Lift</button></form>`
+      : "Active"
+  }</td></tr>`,
+)}</tbody></table>
+<h2>Suspend somebody</h2>
+<form method="post" action="/people" class="row">${hidden(token, {})}
+<label>Address, or agent:name <input name="person" required></label>
+<label>Reason <input name="reason" required maxlength="200"></label>
+<button name="decision" value="suspend">Suspend</button></form>`,
+  );
+
+export const agentsPage = (
+  viewer: Viewer,
+  agents: Record<string, { role: string; regions: readonly string[]; owner: string }>,
+  keys: AgentKey[],
+  token: string,
+  created?: { agent: string; key: string },
+) =>
+  layout(
+    "Agents",
+    viewer,
+    "/agents",
+    html`<h1>Agents</h1><p class="quiet">Programs that use this server without a person in front of them. The policy file names them. They sign in with a key, and whatever they want to change waits for a person's approval.</p>
+${
+  created &&
+  html`<section class="slip" role="status"><h2>New key for ${created.agent}</h2><p><code>${created.key}</code></p>
+<p>Copy it now. It is not shown again, and it cannot be read out later.</p></section>`
+}
+${
+  Object.keys(agents).length === 0
+    ? html`<p>The policy names no agent. Add one under "agents" in the policy file, then make a key for it here.</p>`
+    : Object.entries(agents).map(
+        ([name, agent]) => html`<h2>${name}</h2><p>${agent.role}, ${agent.regions.join(", ")}. Owner: ${agent.owner}</p>
+<table><thead><tr><th>Key</th><th>Made</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
+${keys
+  .filter((key) => key.agent === name)
+  .map(
+    (key) => html`<tr><td>${key.id}…</td><td class="nowrap">${time(key.created_at)} by ${key.created_by}</td>
+<td class="nowrap">${time(key.expires_at)}</td><td class="nowrap">${key.last_used ? time(key.last_used) : "Never"}</td>
+<td>${
+      key.revoked_at
+        ? html`<span class="stopped">Revoked</span>`
+        : html`<form method="post" action="/agents">${hidden(token, { key_id: key.id })}<button class="plain" name="decision" value="revoke">Revoke</button></form>`
+    }</td></tr>`,
+  )}</tbody></table>
+<form method="post" action="/agents">${hidden(token, { agent: name })}<button name="decision" value="create">Make a key</button></form>`,
+      )
 }`,
   );
 

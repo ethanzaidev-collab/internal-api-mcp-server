@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS actions (
 );
 CREATE INDEX IF NOT EXISTS actions_by_person ON actions (person, created_at DESC);
 CREATE INDEX IF NOT EXISTS actions_unfinished ON actions (claimed_at) WHERE status = 'executing';
+ALTER TABLE actions ADD COLUMN IF NOT EXISTS needs_approver boolean NOT NULL DEFAULT false;
+ALTER TABLE actions ADD COLUMN IF NOT EXISTS approver text;
+ALTER TABLE actions ADD COLUMN IF NOT EXISTS requested_at timestamptz;
+ALTER TABLE actions ADD COLUMN IF NOT EXISTS notified_at timestamptz;
+ALTER TABLE actions DROP CONSTRAINT IF EXISTS actions_status_check;
+ALTER TABLE actions ADD CONSTRAINT actions_status_check
+  CHECK (status IN ('pending', 'awaiting', 'executing', 'done', 'rejected', 'failed'));
+CREATE INDEX IF NOT EXISTS actions_awaiting ON actions (requested_at) WHERE status = 'awaiting';
 
 CREATE TABLE IF NOT EXISTS calls (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -66,6 +74,47 @@ CREATE TABLE IF NOT EXISTS audit_seals (
   sig text NOT NULL,
   sealed_at timestamptz NOT NULL DEFAULT now(),
   pruned_sig text
+);
+
+CREATE TABLE IF NOT EXISTS suspensions (
+  person text PRIMARY KEY,
+  suspended_by text NOT NULL,
+  reason text NOT NULL,
+  suspended_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS connections (
+  person text NOT NULL,
+  client_id text NOT NULL,
+  client_name text NOT NULL,
+  first_seen timestamptz NOT NULL DEFAULT now(),
+  last_seen timestamptz NOT NULL DEFAULT now(),
+  blocked_at timestamptz,
+  PRIMARY KEY (person, client_id)
+);
+
+CREATE TABLE IF NOT EXISTS memberships (
+  person text PRIMARY KEY,
+  groups jsonb NOT NULL,
+  seen_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS agent_keys (
+  id text PRIMARY KEY,
+  agent text NOT NULL,
+  hash text NOT NULL UNIQUE,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  last_used timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS console_sessions (
+  id text PRIMARY KEY,
+  person text NOT NULL,
+  groups jsonb NOT NULL DEFAULT '[]',
+  expires_at timestamptz NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS rate_limits (

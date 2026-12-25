@@ -1,0 +1,38 @@
+# The same system with HTTPS on the three addresses that people and their apps use:
+#
+#   npm run setup -- --tls
+#   docker compose -f compose.yaml -f compose.tls.yaml up --build
+#
+# The certificates in certs/ are signed by an authority made for this machine. A program outside the containers
+# trusts it with NODE_EXTRA_CA_CERTS=certs/ca.pem, a browser after importing certs/ca.pem. The private key in certs/
+# has to be readable by the user with id 1000, which the containers run as.
+
+x-certs: &certs ["./certs:/run/certs:ro"]
+
+x-serves: &serves
+  TLS_CERT_FILE: /run/certs/server.pem
+  TLS_KEY_FILE: /run/certs/server-key.pem
+
+x-addresses: &addresses
+  NODE_EXTRA_CA_CERTS: /run/certs/ca.pem
+  ISSUER: https://127.0.0.1:8274
+  ISSUER_REACHABLE_AT: https://login:8274
+  PUBLIC_MCP_URL: https://127.0.0.1:8270/mcp
+  CONSOLE_URL: https://127.0.0.1:8275
+
+services:
+  proxy:
+    environment: *serves
+    volumes: *certs
+  login:
+    environment: { <<: [*serves, *addresses] }
+    volumes: *certs
+  console:
+    environment: { <<: [*serves, *addresses] }
+    volumes: *certs
+  mcp-a:
+    environment: *addresses
+    volumes: *certs
+  mcp-b:
+    environment: *addresses
+    volumes: *certs

@@ -171,10 +171,15 @@ test("older calls are a page away", async () => {
   expect((await olga.get("/usage")).body).toMatch(new RegExp(`${FIONA}</a></td>\\s*<td class="number">55</td>`));
 });
 
-test("after signing out, the browser has to sign in again", async () => {
+test("after signing out, the browser has to sign in again, and the session is gone on the server too", async () => {
+  const sessions = async () =>
+    (await context.stack.db.query("SELECT count(*)::integer AS n FROM console_sessions WHERE person = $1", [SAM]))[0].n;
   const sam = await context.console(SAM);
   expect((await sam.get("/actions")).status).toBe(200);
+  const before = await sessions();
   await sam.browser.open(url("/logout"), {});
+  // Not only the cookie: a copy of it would name a session that no longer exists.
+  expect(await sessions()).toBe(before - 1);
   const page = await sam.browser.open(url("/login?switch=1"));
   expect(page.body).toContain('name="password"');
 });

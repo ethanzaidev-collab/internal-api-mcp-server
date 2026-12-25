@@ -1,0 +1,102 @@
+{
+  "roles": {
+    "sales": {
+      "title": "Sales representative",
+      "tools": [
+        "find_customers",
+        "get_customer",
+        "list_orders",
+        "get_order",
+        "sales_summary",
+        "add_customer_note",
+        "issue_order_credit",
+        "check_action"
+      ],
+      "hidden_fields": ["tax_id", "bank_account"],
+      "max_credit_percent": 10,
+      "sees_call_log": false
+    },
+    "support": {
+      "title": "Support agent",
+      "tools": ["find_customers", "get_customer", "list_orders", "get_order", "add_customer_note", "check_action"],
+      "hidden_fields": ["tax_id", "bank_account", "credit_limit"],
+      "max_credit_percent": 0,
+      "sees_call_log": false
+    },
+    "manager": {
+      "title": "Regional manager",
+      "tools": [
+        "find_customers",
+        "get_customer",
+        "list_orders",
+        "get_order",
+        "sales_summary",
+        "add_customer_note",
+        "issue_order_credit",
+        "check_action"
+      ],
+      "hidden_fields": ["bank_account"],
+      "max_credit_percent": 25,
+      "sees_call_log": false
+    },
+    "finance": {
+      "title": "Finance",
+      "tools": [
+        "find_customers",
+        "get_customer",
+        "list_orders",
+        "get_order",
+        "sales_summary",
+        "add_customer_note",
+        "issue_order_credit",
+        "check_action"
+      ],
+      "hidden_fields": [],
+      "max_credit_percent": 100,
+      "sees_call_log": false
+    },
+    "it": {
+      "title": "IT administrator",
+      "tools": [],
+      "hidden_fields": ["tax_id", "bank_account", "credit_limit"],
+      "max_credit_percent": 0,
+      "sees_call_log": true
+    }
+  },
+  "people": {},
+  "groups": {
+    "/finance": {
+      "role": "finance",
+      "regions": ["North", "South", "East", "West"]
+    },
+    "/it": {
+      "role": "it",
+      "regions": []
+    },
+    "/managers-north-south": {
+      "role": "manager",
+      "regions": ["North", "South"]
+    },
+    "/managers-west": {
+      "role": "manager",
+      "regions": ["West"]
+    },
+    "/sales-north": {
+      "role": "sales",
+      "regions": ["North"]
+    },
+    "/sales-south": {
+      "role": "sales",
+      "regions": ["South"]
+    },
+    "/support-north": {
+      "role": "support",
+      "regions": ["North"]
+    },
+    "/support-east": {
+      "role": "support",
+      "regions": ["East"]
+    }
+  },
+  "agents": {}
+}

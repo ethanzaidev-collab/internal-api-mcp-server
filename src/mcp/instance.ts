@@ -1,8 +1,10 @@
 import type { Express } from "express";
+import { webhookAnnouncer } from "../actions/announce.ts";
 import { Approvals } from "../actions/approvals.ts";
 import { Ledger } from "../actions/ledger.ts";
 import type { Signer } from "../shared/signer.ts";
 import { NO_TRACING, type Tracer } from "../shared/tracing.ts";
+import { Admission, AgentKeys } from "../store/admission.ts";
 import { CallLog } from "../store/call-log.ts";
 import type { Database } from "../store/database.ts";
 import { type RateLimit, RateLimiter } from "../store/rate-limiter.ts";
@@ -11,6 +13,7 @@ import type { CompanyApi } from "./company-api.ts";
 import { Metrics } from "./metrics.ts";
 import { announceChanges, type Policy } from "./policy.ts";
 import type { Services } from "./server.ts";
+import type { TokenFormat } from "./tokens.ts";
 
 const RESUME_EVERY_MS = 5_000;
 const SEAL_EVERY_MS = 30_000;
@@ -30,8 +33,22 @@ export interface ServiceOptions {
   auditSink?: (line: string) => void;
   tracer?: Tracer;
   consoleUrl?: string;
+  /** Where to announce changes that wait for somebody's approval. */
+  approvalWebhook?: string;
   readOnly?: boolean;
   rateLimit?: RateLimit;
+}
+
+/** The pages of the console that other parts link to. */
+export const consolePages = (consoleUrl: string) => ({
+  ownAction: (id: string) => `${consoleUrl}/actions/${id}`,
+  approval: (id: string) => `${consoleUrl}/approvals/${id}`,
+});
+
+export function announcerFor({ consoleUrl, approvalWebhook }: Pick<ServiceOptions, "consoleUrl" | "approvalWebhook">) {
+  return consoleUrl && approvalWebhook
+    ? webhookAnnouncer(approvalWebhook, consolePages(consoleUrl).approval)
+    : undefined;
 }
 
 export const DEFAULT_RATE_LIMIT: RateLimit = { perMinute: 60, burst: 30 };
@@ -39,16 +56,25 @@ export const DEFAULT_RATE_LIMIT: RateLimit = { perMinute: 60, burst: 30 };
 export function createServices(options: ServiceOptions): Services {
   const { db, api, policy, signer, consoleUrl, readOnly } = options;
   const ledger = new Ledger(db);
+  const admission = new Admission(db);
   return {
+    admission,
     api,
     signer,
     ledger,
-    approvals: new Approvals({ ledger, api, policy, readOnly }),
+    approvals: new Approvals({
+      ledger,
+      api,
+      policy,
+      readOnly,
+      announce: announcerFor(options),
+      groupsOf: (person) => admission.groupsOf(person),
+    }),
     log: new CallLog(db, options.instance, options.auditKey, options.auditSink),
     metrics: new Metrics(),
     tracer: options.tracer ?? NO_TRACING,
     limiter: new RateLimiter(db, options.rateLimit ?? DEFAULT_RATE_LIMIT),
-    approvalUrl: consoleUrl ? (id) => `${consoleUrl}/actions/${id}` : undefined,
+    approvalUrl: consoleUrl ? consolePages(consoleUrl).ownAction : undefined,
   };
 }
 
@@ -57,6 +83,8 @@ export interface InstanceOptions extends ServiceOptions {
   issuer: string;
   issuerReachableAt?: string;
   callLogDays?: number;
+  tokenFormat?: TokenFormat;
+  signInScopes?: string[];
 }
 
 /** One server instance: the web application and the housekeeping that goes with it. */
@@ -72,6 +100,9 @@ export async function createInstance(options: InstanceOptions): Promise<{ app: E
     policy,
     services,
     readOnly,
+    tokenFormat: options.tokenFormat,
+    signInScopes: options.signInScopes,
+    agentKeys: new AgentKeys(options.db),
   });
   const every = (ms: number, what: string, job: () => Promise<unknown>) =>
     setInterval(() => void job().catch((err) => console.error(`${what}:`, err.message)), ms).unref();

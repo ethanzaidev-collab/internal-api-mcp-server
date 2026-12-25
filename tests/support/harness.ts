@@ -25,7 +25,9 @@ export const BEN = "ben@brindlecask.example"; // sales, South
 export const SAM = "sam@brindlecask.example"; // support, North
 export const PRIYA = "priya@brindlecask.example"; // support, East
 export const MAYA = "maya@brindlecask.example"; // manager, North and South, up to 25%
+export const MARCUS = "marcus@brindlecask.example"; // manager, West
 export const FIONA = "fiona@brindlecask.example"; // finance, all regions, up to 100%
+export const FELIX = "felix@brindlecask.example"; // finance too
 export const OLGA = "olga@brindlecask.example"; // IT, no tools, sees the call log
 
 /**
@@ -73,6 +75,12 @@ export class TestStack {
         const page = await browser.open(new URL(`/actions/${actionId}`, consoleUrl));
         const token = /name="token" value="([^"]+)"/.exec(page.body)?.[1] ?? "";
         return browser.open(formAction(page), { token, decision });
+      },
+      /** Decides on what somebody else sent for approval. */
+      decideFor: async (actionId: string, decision: "approve" | "reject") => {
+        const page = await browser.open(new URL(`/approvals/${actionId}`, consoleUrl));
+        const token = /name="token" value="([^"]+)"/.exec(page.body)?.[1] ?? "";
+        return browser.open(new URL(`/approvals/${actionId}`, consoleUrl), { token, decision });
       },
     };
   }

@@ -35,15 +35,34 @@ const policySchema = z
       }),
     ),
     people: z.record(z.string(), z.strictObject({ role: z.string(), regions: z.array(z.enum(REGIONS)) })),
+    /**
+     * For people whom the company's identity system places: a group there gives a role and regions here. Somebody
+     * listed under people is not looked up here.
+     */
+    groups: z.record(z.string(), z.strictObject({ role: z.string(), regions: z.array(z.enum(REGIONS)) })).default({}),
+    /**
+     * Programs that work without a person in front of them. They sign in with a key, and whatever they want to
+     * change waits for a person's approval.
+     */
+    agents: z
+      .record(
+        z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
+        z.strictObject({ role: z.string(), regions: z.array(z.enum(REGIONS)), owner: z.string() }),
+      )
+      .default({}),
   })
   .superRefine((policy, ctx) => {
     const problem = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
-    for (const [person, { role, regions }] of Object.entries(policy.people)) {
-      const entry = Object.hasOwn(policy.roles, role) ? policy.roles[role] : undefined;
-      if (!entry) problem(["people", person, "role"], `No such role: ${role}`);
-      // No regions could be taken for "no limit", so it is only accepted where there is nothing to limit.
-      else if (!regions.length && entry.tools.length)
-        problem(["people", person, "regions"], "Name at least one region");
+    for (const section of ["people", "groups", "agents"] as const) {
+      for (const [name, { role, regions }] of Object.entries(policy[section])) {
+        const entry = Object.hasOwn(policy.roles, role) ? policy.roles[role] : undefined;
+        if (!entry) problem([section, name, "role"], `No such role: ${role}`);
+        // No regions could be taken for "no limit", so it is only accepted where there is nothing to limit.
+        else if (!regions.length && entry.tools.length) problem([section, name, "regions"], "Name at least one region");
+      }
+    }
+    for (const [name, { owner }] of Object.entries(policy.agents)) {
+      if (!Object.hasOwn(policy.people, owner)) problem(["agents", name, "owner"], "The owner must be a person");
     }
     for (const [name, role] of Object.entries(policy.roles)) {
       const writes = role.tools.some((tool) => WRITE_TOOLS.includes(tool));
@@ -58,8 +77,13 @@ const policySchema = z
 export type Policy = z.infer<typeof policySchema>;
 
 /** What one person may do and see, looked up again for every request. */
+export const AGENT_PREFIX = "agent:";
+
 export interface Access {
+  /** A person's address, or "agent:" and the name of an agent. */
   person: string;
+  /** True for a program. Nothing it prepares can be confirmed by itself. */
+  isAgent: boolean;
   role: string;
   regions: readonly Region[];
   tools: ReadonlySet<ToolName>;
@@ -70,13 +94,41 @@ export interface Access {
 
 export const parsePolicy = (value: unknown): Policy => policySchema.parse(value);
 
-/** Null for a person the policy does not mention: signing in proves who somebody is, not that they may come in. */
-export function accessFor(policy: Policy, person: string, { readOnly = false } = {}): Access | null {
-  const entry = Object.hasOwn(policy.people, person) ? policy.people[person] : undefined;
+/** What the groups of the identity system give somebody: the role of the first group that the policy lists. */
+function fromGroups(policy: Policy, groups: readonly string[]) {
+  const matching = Object.entries(policy.groups).filter(([name]) => groups.includes(name));
+  const role = matching[0]?.[1].role;
+  if (role === undefined) return undefined;
+  // Regions add up over the groups with that role. A group with another role adds nothing.
+  const regions = REGIONS.filter((region) =>
+    matching.some(([, group]) => group.role === role && group.regions.includes(region)),
+  );
+  return { role, regions };
+}
+
+/**
+ * Null for somebody the policy does not place: signing in proves who somebody is, not that they may come in.
+ * `groups` are the ones that the identity system reported for this person.
+ */
+export function accessFor(
+  policy: Policy,
+  person: string,
+  { readOnly = false, groups = [] }: { readOnly?: boolean; groups?: readonly string[] } = {},
+): Access | null {
+  const isAgent = person.startsWith(AGENT_PREFIX);
+  const name = person.slice(AGENT_PREFIX.length);
+  const entry = isAgent
+    ? Object.hasOwn(policy.agents, name)
+      ? policy.agents[name]
+      : undefined
+    : Object.hasOwn(policy.people, person)
+      ? policy.people[person]
+      : fromGroups(policy, groups);
   const role = entry && policy.roles[entry.role];
   if (!entry || !role) return null;
   return {
     person,
+    isAgent,
     role: entry.role,
     regions: entry.regions,
     tools: new Set(role.tools.filter((tool) => !readOnly || !WRITE_TOOLS.includes(tool))),

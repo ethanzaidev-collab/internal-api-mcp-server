@@ -1,5 +1,5 @@
 import type { Approvals } from "../actions/approvals.ts";
-import { type Action, APPROVAL_MINUTES, type Ledger, type Summary } from "../actions/ledger.ts";
+import { type Action, APPROVAL_MINUTES, asRequest, type Ledger, type Summary } from "../actions/ledger.ts";
 import { ToolError } from "./errors.ts";
 import type { ToolContext } from "./tools/tool.ts";
 import { digestArguments, type WriteTool } from "./tools/write-tool.ts";
@@ -47,14 +47,33 @@ export async function confirmWrite(
     return { action: decided ?? action };
   }
 
-  const { params, summary } = await tool.prepare(input as never, context);
-  const action = await ledger.propose({ person, tool: tool.name, arguments_digest: digest, params, summary });
+  const { params, summary, needsApprover = false } = await tool.prepare(input as never, context);
+  const proposal = {
+    person,
+    tool: tool.name,
+    arguments_digest: digest,
+    params,
+    summary,
+    needs_approver: needsApprover,
+  };
+  // A program has nobody to ask. What it prepares goes straight to the people who may approve it.
+  const action = access.isAgent
+    ? await ledger.propose({ ...proposal, needs_approver: true }, true)
+    : await ledger.propose(proposal);
   if (!action) {
     throw new ToolError(
       "Too many prepared changes are waiting for this person. Ask them to decide on those first.",
       "rate",
     );
   }
+  if (access.isAgent) {
+    await approvals.announceWaiting();
+    return { action };
+  }
   if (!canAsk) return { action };
-  return { action, ask: { summary, state: signer.sign(purpose, { action: action.id }, APPROVAL_MINUTES * 60_000) } };
+  const shown = needsApprover ? asRequest(summary) : summary;
+  return {
+    action,
+    ask: { summary: shown, state: signer.sign(purpose, { action: action.id }, APPROVAL_MINUTES * 60_000) },
+  };
 }

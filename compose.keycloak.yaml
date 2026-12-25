@@ -1,0 +1,49 @@
+# The same system with Keycloak as the company's identity system, in place of this repository's login service:
+#
+#   docker compose -f compose.yaml -f compose.keycloak.yaml up --build
+#
+# Keycloak imports config/keycloak/brindlecask-realm.json: the demo people with their groups, the two scopes, and
+# the console as a client. The policy places people by group (config/policy.groups.json), so nobody is listed by
+# name on this side.
+
+x-keycloak: &keycloak
+  ISSUER: http://127.0.0.1:8274/realms/brindlecask
+  ISSUER_REACHABLE_AT: http://keycloak:8274/realms/brindlecask
+  POLICY_FILE: /app/config/policy.groups.json
+  TOKEN_ALGORITHMS: RS256
+  TOKEN_TYPES: JWT
+  PERSON_CLAIM: email
+  GROUPS_CLAIM: groups
+  # Keycloak fixes an app's scopes when the app registers, so asking for the scope for changes later would fail.
+  SIGN_IN_SCOPES: orders.read,orders.write
+
+services:
+  # Not started: Keycloak takes its place and its port.
+  login:
+    scale: 0
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    container_name: internal-api-mcp-server-keycloak
+    command: [start-dev, --import-realm, --http-port=8274, "--hostname=http://127.0.0.1:8274"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run npm run setup first}
+      CONSOLE_SECRET: ${CONSOLE_SECRET}
+    volumes: ["./config/keycloak:/opt/keycloak/data/import:ro"]
+    ports: ["127.0.0.1:8274:8274"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8274"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  mcp-a:
+    environment: *keycloak
+    depends_on: { keycloak: { condition: service_healthy } }
+  mcp-b:
+    environment: *keycloak
+    depends_on: { keycloak: { condition: service_healthy } }
+  console:
+    environment: *keycloak
+    depends_on: { keycloak: { condition: service_healthy } }

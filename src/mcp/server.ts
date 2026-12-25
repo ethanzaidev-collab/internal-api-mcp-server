@@ -17,6 +17,7 @@ import { READ_SCOPE, WRITE_SCOPE } from "../shared/scopes.ts";
 import type { Signer } from "../shared/signer.ts";
 import { visibleText } from "../shared/text.ts";
 import type { Tracer } from "../shared/tracing.ts";
+import type { Admission } from "../store/admission.ts";
 import { type CallEnd, type CallLog, type Outcome, summarizeArguments } from "../store/call-log.ts";
 import type { RateLimiter } from "../store/rate-limiter.ts";
 import type { CompanyApi } from "./company-api.ts";
@@ -35,6 +36,7 @@ export interface Services {
   ledger: Ledger;
   approvals: Approvals;
   log: CallLog;
+  admission: Admission;
   metrics: Metrics;
   tracer: Tracer;
   limiter: RateLimiter;
@@ -161,7 +163,7 @@ export function createServer(access: Access, services: Services, scopes?: readon
       const end = { action_id: action.id, reason: action.failure ?? undefined };
       if (action.status === "done") return { reply, end: { ...end, outcome: "answered" } };
       if (action.status === "failed") return { reply, end: { ...end, outcome: "failed", stopped_at: "company API" } };
-      if (action.status === "pending" || action.status === "executing")
+      if (action.status === "pending" || action.status === "awaiting" || action.status === "executing")
         return { reply, end: { ...end, outcome: "waiting" } };
       const why = action.failure ?? (action.status === "expired" ? "nobody decided in time" : "the person said no");
       return { reply, end: { ...end, outcome: "denied", stopped_at: "confirmation", reason: why } };

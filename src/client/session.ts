@@ -17,6 +17,13 @@ export class ScriptedBrowser {
   /** The Origin header that a browser sends along with a form from the page that is open now. */
   #formOrigin = "null";
 
+  /** A second browser with the same cookies, as somebody would have who copied them. */
+  copy(): ScriptedBrowser {
+    const other = new ScriptedBrowser();
+    for (const [name, value] of this.#cookies) other.#cookies.set(name, value);
+    return other;
+  }
+
   async open(
     url: string | URL,
     form?: Record<string, string> | URLSearchParams,
@@ -130,6 +137,8 @@ export interface SessionOptions extends SignInOptions {
   protocol?: "auto" | "legacy";
   /** With it, the client tells the server that it can show forms. */
   onForm?: FormFiller;
+  /** Plays the person on the pages of another login service than this repository's. */
+  signInWith?: (authorizationUrl: URL, browser: ScriptedBrowser) => Promise<URLSearchParams>;
 }
 
 export type Session = Awaited<ReturnType<typeof connectAs>>;
@@ -138,7 +147,7 @@ export type Session = Awaited<ReturnType<typeof connectAs>>;
  * Connects as one person, starting from nothing but the server's URL: the refusal, the discovery documents,
  * registration, sign-in, consent, the code exchange, and only then the first real request.
  */
-export async function connectAs({ mcpUrl, protocol = "auto", onForm, ...signIn }: SessionOptions) {
+export async function connectAs({ mcpUrl, protocol = "auto", onForm, signInWith, ...signIn }: SessionOptions) {
   const provider = new MemoryProvider();
   const browser = new ScriptedBrowser();
   const client = new Client(
@@ -149,7 +158,8 @@ export async function connectAs({ mcpUrl, protocol = "auto", onForm, ...signIn }
 
   const authorize = async (transport: StreamableHTTPClientTransport) => {
     if (!provider.authorizationUrl) throw new Error("The client was not sent to sign in");
-    await transport.finishAuth(await signInAt(provider.authorizationUrl, signIn, browser));
+    const url = provider.authorizationUrl;
+    await transport.finishAuth(await (signInWith ? signInWith(url, browser) : signInAt(url, signIn, browser)));
     provider.authorizationUrl = undefined;
   };
   const newTransport = () => new StreamableHTTPClientTransport(new URL(mcpUrl), { authProvider: provider });

@@ -1,0 +1,4 @@
+{
+  "redirects": ["http://127.0.0.1", "http://localhost", "http://[::1]"],
+  "metadata_document_hosts": ["*"]
+}

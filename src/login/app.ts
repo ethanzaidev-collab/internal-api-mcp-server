@@ -2,8 +2,10 @@ import { randomBytes } from "node:crypto";
 import express, { type Express, type Response } from "express";
 import type { JWK } from "jose";
 import Provider, { errors, type Interaction } from "oidc-provider";
+import type { Person } from "../shared/config-files.ts";
 import { READ_SCOPE, SCOPE_LABELS, WRITE_SCOPE } from "../shared/scopes.ts";
 import { sameSecret } from "../shared/secrets.ts";
+import { type ClientRules, LOCAL_CLIENTS, metadataDocumentAllowed, redirectAllowed } from "./clients.ts";
 import { consentPage, problemPage, signInPage } from "./pages.ts";
 
 export const ACCESS_TOKEN_SECONDS = 600;
@@ -14,8 +16,13 @@ export interface LoginOptions {
   issuer: string;
   /** The one resource this service issues access tokens for: the public URL of the MCP server. */
   resource: string;
-  people: { id: string; name: string }[];
+  people: Person[];
   password: string;
+  /** Which apps may sign people in. Default: apps on the person's own machine. */
+  clients?: ClientRules;
+  /** How metadata documents are fetched and their hosts looked up. Tests put their own in. */
+  fetch?: typeof fetch;
+  resolveHost?: (host: string) => Promise<string[]>;
   signingKey: JWK;
   /** The company's own console: the page for approvals and the call log. */
   console: { secret: string; redirectUri: string };
@@ -30,7 +37,8 @@ export interface LoginOptions {
 export const CONSOLE_CLIENT = "console";
 
 export function createLoginService(options: LoginOptions): Express {
-  const { issuer, resource, people, password, signingKey } = options;
+  const { issuer, resource, people, password, signingKey, clients = LOCAL_CLIENTS } = options;
+  const groupsOf = (id: string) => people.find((p) => p.id === id)?.groups;
   const provider = new Provider(issuer, {
     jwks: { keys: [signingKey] },
     cookies: { keys: [randomBytes(32).toString("base64url")] },
@@ -76,10 +84,26 @@ export function createLoginService(options: LoginOptions): Express {
       properties: ["scope"],
       validator: (_ctx, _key, _value, metadata) => {
         metadata.scope = undefined;
+        // The company's own console is configured above, not registered.
+        if (metadata.client_id === CONSOLE_CLIENT) return;
+        const foreign = (metadata.redirect_uris ?? []).filter((uri) => !redirectAllowed(clients, uri));
+        if (foreign.length > 0) {
+          throw new errors.InvalidClientMetadata("redirect_uris: this address is not on the list of allowed apps");
+        }
       },
     },
+    // What a company's identity system would say about the person: who they are, and the groups they are in.
     findAccount: (_ctx, sub) =>
-      people.some((p) => p.id === sub) ? { accountId: sub, claims: () => ({ sub }) } : undefined,
+      people.some((p) => p.id === sub)
+        ? { accountId: sub, claims: () => ({ sub, ...(groupsOf(sub) && { groups: groupsOf(sub) }) }) }
+        : undefined,
+    claims: { openid: ["sub", "groups"] },
+    conformIdTokenClaims: false,
+    extraTokenClaims: (_ctx, token) => {
+      const groups = "accountId" in token && token.accountId ? groupsOf(token.accountId) : undefined;
+      return groups ? { groups } : undefined;
+    },
+    ...(options.fetch && { fetch: options.fetch as never }),
     interactions: { url: (_ctx, interaction) => `/interaction/${interaction.uid}` },
     features: {
       devInteractions: { enabled: false },
@@ -88,6 +112,13 @@ export function createLoginService(options: LoginOptions): Express {
       revocation: { enabled: true },
       // MCP clients that have never met this server register themselves here.
       registration: { enabled: true },
+      // Or they name a document on their own site that says who they are. Nothing is stored for them.
+      clientIdMetadataDocument: {
+        enabled: clients.metadata_document_hosts.length > 0,
+        ack: "draft-03",
+        allowFetch: (_ctx, clientId) => metadataDocumentAllowed(clients, clientId, options.resolveHost),
+        allowClient: (_ctx, client) => (client.redirectUris ?? []).every((uri) => redirectAllowed(clients, uri)),
+      },
       resourceIndicators: {
         enabled: true,
         defaultResource: (_ctx, client, oneOf) => oneOf ?? (client.clientId === CONSOLE_CLIENT ? [] : resource),

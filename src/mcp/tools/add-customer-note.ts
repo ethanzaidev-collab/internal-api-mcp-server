@@ -40,6 +40,8 @@ export const addCustomerNote = writeTool({
   },
   objection: (params: Params, access) =>
     access.regions.includes(params.region) ? null : "You no longer have access to this customer's region.",
+  requestObjection: (params: Params, access) =>
+    access.regions.includes(params.region) ? null : "You no longer have access to this customer's region.",
   async execute(params, by, key, api) {
     const note = await api.createCustomerNote(params.customer_id, { text: params.text, author: by }, key);
     return { note_id: note.id, customer_id: note.customer_id };

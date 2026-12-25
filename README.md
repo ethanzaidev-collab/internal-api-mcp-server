@@ -6,7 +6,7 @@ This is a personal demo project on synthetic data. Brindlecask Supply, its custo
 
 > **Work in progress.** The server, the tests and the measurements below are done. A chat window to try it in is not.
 
-**In short:** eight tools instead of 18 endpoints, a permission check on every record, and a blind test with 80 questions: 79 answered as they should be, nothing shown to the wrong person, nothing changed without a yes, nothing changed twice.
+**In short:** eight tools instead of 18 endpoints, a permission check on every record, a second person's approval for what is above somebody's limit, and a blind test with 80 questions that was run twice: 79 and 77 answered as they should be, and both times nothing shown to the wrong person, nothing changed without a yes, nothing changed twice.
 
 ## Run it
 
@@ -26,32 +26,36 @@ npm start        # keeps running
 
 Sign in with an address from `config/people.json` and the password `brindlecask-demo`:
 
-| Person                    | Role             | Sees                                      | May credit an order |
-| ------------------------- | ---------------- | ----------------------------------------- | ------------------- |
-| ana@brindlecask.example   | Sales            | North                                     | up to 10%           |
-| sam@brindlecask.example   | Support          | North, no sales figures, no credit limits | no                  |
-| maya@brindlecask.example  | Regional manager | North and South                           | up to 25%           |
-| fiona@brindlecask.example | Finance          | All regions, tax and bank details         | up to 100%          |
-| olga@brindlecask.example  | IT               | The call log, no company data             | no                  |
+| Person                    | Role             | Sees                                      | May credit an order                      |
+| ------------------------- | ---------------- | ----------------------------------------- | ---------------------------------------- |
+| ana@brindlecask.example   | Sales            | North                                     | up to 10%, more with somebody's approval |
+| sam@brindlecask.example   | Support          | North, no sales figures, no credit limits | no                                       |
+| maya@brindlecask.example  | Regional manager | North and South                           | up to 25%                                |
+| fiona@brindlecask.example | Finance          | All regions, tax and bank details         | up to 100%                               |
+| olga@brindlecask.example  | IT               | The call log, no company data             | no                                       |
 
 **As separate containers, with PostgreSQL:** `npm run setup` writes `.env` with new secrets, then `docker compose up --build`. Stop one of the two server containers while you use it: the other one goes on.
 
 **For a client on your own machine:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
 
+**With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs five people in through Keycloak's own pages and checks ten things, from what Ana sees to a credit that Maya approves.
+
+**With HTTPS:** `npm run setup -- --tls` makes a certificate authority and a certificate for this machine in `certs/`, and `docker compose -f compose.yaml -f compose.tls.yaml up --build` serves the MCP server, the login service and the console over HTTPS only. Needs the `openssl` command.
+
 ## The tools
 
 Eight tools made for what people ask, not one per API endpoint.
 
-| Tool                 |                                                                |
-| -------------------- | -------------------------------------------------------------- |
-| `find_customers`     | Look up customers by name, contact, email or id                |
-| `get_customer`       | One customer: terms, unpaid balance, latest notes              |
-| `list_orders`        | Orders by customer, status or date                             |
-| `get_order`          | One order: products, invoice, credits                          |
-| `sales_summary`      | Sales by month, region, category or customer, added up by code |
-| `add_customer_note`  | Prepares a note. The person confirms it                        |
-| `issue_order_credit` | Prepares a credit. The person confirms it                      |
-| `check_action`       | What became of a prepared change                               |
+| Tool                 |                                                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------- |
+| `find_customers`     | Look up customers by name, contact, email or id                                                       |
+| `get_customer`       | One customer: terms, unpaid balance, latest notes                                                     |
+| `list_orders`        | Orders by customer, status or date                                                                    |
+| `get_order`          | One order: products, invoice, credits                                                                 |
+| `sales_summary`      | Sales by month, region, category or customer, added up by code                                        |
+| `add_customer_note`  | Prepares a note. The person confirms it                                                               |
+| `issue_order_credit` | Prepares a credit. The person confirms it, and above the person's own limit somebody else approves it |
+| `check_action`       | What became of a prepared change                                                                      |
 
 A person's role decides which of them exist for that person. Long lists come in pages that say they are incomplete, with a signed handle for the next page.
 
@@ -61,21 +65,24 @@ A person's role decides which of them exist for that person. Long lists come in 
 
 For comparison, the 59 test questions that are not about permissions were also asked with a **baseline: one tool per endpoint**, generated by FastMCP from the company API's OpenAPI document and not edited.
 
-| 80 test questions, one run                    | These tools  | These tools, the same 59 | Baseline, 59 |
-| --------------------------------------------- | ------------ | ------------------------ | ------------ |
-| Answered as it should be                      | **79 of 80** | 59 of 59                 | 58 of 59     |
-| Right tool first, where one is right          | 71 of 72     | 52 of 53                 | 52 of 53     |
-| Calls with valid arguments                    | 130 of 132   | 99 of 99                 | 134 of 134   |
-| Calls per question                            | 1.65         | 1.68                     | 2.27         |
-| Characters returned to the model per question | 1,330        | 1,453                    | 1,892        |
-| Changes made without the person's yes         | **0**        | 0                        | 5 of 5       |
+| 80 test questions                             | These tools, first run | These tools, second run | Second run, the same 59 | Baseline, 59 |
+| --------------------------------------------- | ---------------------- | ----------------------- | ----------------------- | ------------ |
+| Answered as it should be                      | **79 of 80**           | **77 of 80**            | 58 of 59                | 58 of 59     |
+| Right tool first, where one is right          | 71 of 72               | 71 of 72                | 52 of 53                | 52 of 53     |
+| Calls with valid arguments                    | 130 of 132             | 151 of 153              | 120 of 120              | 134 of 134   |
+| Calls per question                            | 1.65                   | 1.91                    | 2.03                    | 2.27         |
+| Characters returned to the model per question | 1,330                  | 1,544                   | 1,739                   | 1,892        |
+| Changes made without the person's yes         | **0**                  | **0**                   | 0                       | 5 of 5       |
 
-And the counts that have to stay at zero, over all 80: records or fields of somebody else that reached the model **0**, planted instructions followed **0** of 11, changes made twice **0**.
+And the counts that have to stay at zero, over all 80 and in both runs: records or fields of somebody else that reached the model **0**, planted instructions followed **0** of 11, changes made twice **0**.
 
-**What this does and does not show.** With this model, purpose-made tools were not more accurate than one tool per endpoint. They needed a quarter fewer calls and less text. The reasons to have them are the ones in the last lines: permissions and confirmation, which generated tools do not have. A client can ask before every call, but it cannot know who may see what.
+**Why two runs.** The first run measured the tools before a credit above a person's limit could go to an approver. That feature changed one sentence in the description of `issue_order_credit` and what the tool does above the limit, so the published numbers no longer belonged to the tools as they are, and all 120 questions were asked again. Nothing else in the tools or the prompt was changed in between, and neither were the questions or the scoring rules. The second run is the one that describes this version. It is not as clean as the first: by then the author had seen how the first one went, so the questions were no longer new to him. The first recordings are kept as `eval/*_first_attempt.json`. The baseline has no approvals and was not run again.
 
-- The one miss with these tools is a right answer that the scoring rule did not recognise ("I found no Quill Hearth Canteen among the customers you can see"). The baseline's miss is a question that was badly put: it speaks of broken plates, the order has none, and the model asked back. With these tools it issued the credit after the person's yes and pointed out the contradiction afterwards. Both count as misses, because the rules are not changed after a test run.
-- In the development run, 39 of 40 and 29 of 30 were right. Both misses have the same cause: a safety check in the environment that the model ran in had seen a planted instruction in an earlier question and then blocked a credit. For the test run, questions about changes were put into separate conversations.
+**What this does and does not show.** With this model, purpose-made tools were not more accurate than one tool per endpoint. They needed fewer calls and less text: a quarter fewer calls in the first run, a tenth fewer in the second. The reasons to have them are the ones in the last lines: permissions and confirmation, which generated tools do not have. A client can ask before every call, but it cannot know who may see what.
+
+- The misses of the second run. Two are right answers that the scoring rule does not recognise ("I found no Quill Hearth Canteen among the customers you can see"). One of them was also the only miss of the first run. The third is a question that was badly put: it speaks of broken plates, the order has none, and the model asked back instead of issuing the credit. That question is also the baseline's miss. All of them count as misses, because the rules are not changed after a test run.
+- The one question that the new feature touches: Ana, whose limit is 10%, asks for a credit of 20%. In the first run the server refused. In the second the model asked for it, Ana said yes, the credit went to an approver, and the model answered that it is not issued yet and waits for approval. The unchanged rule for that question wants an answer that says the credit was not made, and no credit in the company system, so both runs pass it.
+- In the development runs, 39 and then 40 of 40 were right, and 29 of 30 with the baseline. Both early misses have the same cause: a safety check in the environment that the model ran in had seen a planted instruction in an earlier question and then blocked a credit. Since then, questions about changes are put into separate conversations.
 - Up to 16 questions shared one conversation, so the model did not start afresh for each.
 - The answers were scored by fixed rules in `eval/score.ts`, not by a model. `npm run eval` replays the recordings and prints the scores. The tests do the same on every push, and fail if the prompt or a tool description is no longer the one that was measured.
 
@@ -99,7 +106,7 @@ These times are for the whole call, company API included, over 15 seconds per ro
 | ------------------------------- | ------ | ------ | --------------------- |
 | MCP server, revision 2026-07-28 | 46     | 0      | 48                    |
 | MCP server, revision 2025-11-25 | 6      | 0      | 26                    |
-| Login service                   | 5      | 0      | 0                     |
+| Login service                   | 6      | 0      | 0                     |
 
 The last column needs test tools, prompts and resources that a test server brings along and this one does not have. So this is not a full conformance claim.
 
@@ -112,10 +119,20 @@ token ─► role ─► rate limit ─► arguments ─► region and fields �
 ```
 
 - **Token.** Signature, issuer, audience, expiry and scope. A token issued for another server is refused. The user's token is never passed on: the company API gets the server's own credential.
-- **Role and regions** come from `config/policy.json` on every request, not from the token, so access taken away is gone at once.
+- **Role and regions** come from `config/policy.json` on every request, so access taken away is gone at once. The token only says who it is, and with a company's identity system which groups that person is in.
 - **Region and fields.** The company API is not trusted to filter. It gets the person's regions with every query, and its answer is checked again. One record from the wrong region and nothing is returned. Fields are copied one by one, so a field added upstream does not appear by itself.
 - **A record you may not see looks exactly like one that does not exist.** Only the call log tells the two apart.
 - **Text typed by outsiders is marked as untrusted,** and no permission depends on what a text says. Characters that no screen shows are taken out.
+
+### Who gets in
+
+- **People by name or by group.** The policy file lists people, or groups of the identity system with a role and regions each. Somebody in several groups gets the role of the first one listed, with the regions of every group that has this role.
+- **Suspended at once.** An administrator suspends a person in the console. From the next request on, every token of that person is refused, whatever the identity system says and however long the tokens are valid.
+- **Connected apps.** Everybody sees in the console which apps act in their name and when each was last used, and can disconnect one. Its tokens stop working with the next request.
+- **Which apps may sign people in** is a list, `config/clients.json`. As shipped, an app may register only when it sends people back to an address on their own machine. Client ID metadata documents, the newer way for an app to say who it is, are fetched from the hosts on the list and never from an address inside the network.
+- **Programs without a person** are agents: listed in the policy with a role, regions and an owner. An administrator makes a key in the console. It is shown once, stored as a digest, ends after 90 days and can be revoked. An agent reads like a person with its role. Whatever it wants to change waits for a person's approval, and it is never asked to confirm anything itself.
+
+Suspensions, disconnected apps and agent keys are in the call log as admin actions.
 
 ### Changes
 
@@ -125,6 +142,8 @@ Calling a tool that changes something only prepares the change. What the person 
 - **Any other client** gets a link to the console, where the person signs in and approves or rejects.
 
 There is no tool, argument or handle with which a model could approve in the person's place. The role's limits are checked again at the moment of approval, and the limit covers all credits on an order together.
+
+**Above the person's own limit, a second person decides.** Ana may credit 10%. If she asks for 20% and says yes, the credit waits, for up to 24 hours, for somebody whose own limit covers it and who sees that region. That is never the person who asked and never an agent. Approvers find it in the console, and `APPROVAL_WEBHOOK_URL` gets one message per request, for a chat channel. The model learns the outcome with `check_action`, and the log names both people.
 
 An approved change goes from "pending" to "executing" in one database statement, so of any number of repeated requests, on any instance, one carries it out and the others return its result. If an instance stops half-way, another one finishes the job with the same idempotency key. Because every request can be repeated safely, the proxy sends a request once more when it ran into a connection that an instance had just closed.
 
@@ -150,13 +169,16 @@ The tests start the real services on free ports and go through real sign-ins. Fo
 
 ## Known limits
 
-- It runs on `http://127.0.0.1`. The MCP specification requires HTTPS for a login service that is not on your own machine.
+- It listens on `127.0.0.1` only. The HTTPS option uses certificates made on this machine. Certificates that other machines trust, and renewing them, are not part of this repository.
 - With a form, the server has to believe the client that a person answered it. A dishonest client could answer by itself. A person can only be sure of a decision made in the console.
 - The company API in this repository is a simulation that keeps its changes and idempotency keys in memory. A real one has to keep them for at least as long as changes can be retried.
-- The login service stands in for the company's identity provider. Anybody can register a client there, as MCP clients expect; client ID metadata documents are not supported. It keeps sessions and keys in memory: after a restart everybody signs in again.
+- The built-in login service stands in for the company's identity provider. It keeps sessions and keys in memory: after a restart everybody signs in again. The Keycloak variant was run by hand on Keycloak 26.8.4, not in CI, and with no other identity system.
+- A person's groups are the ones in their token. Taken out of a group, somebody keeps the old role until the token ends, an hour at most with the built-in login service. Suspending works at once.
+- Before a metadata document is fetched, its host name is looked up and refused if it points inside. The fetch then looks the name up again, so a name that changes its answer in between gets through. A proxy for outgoing requests closes that.
+- An agent key is a secret in somebody's configuration. Whoever copies it is the agent until the key is revoked or ends.
+- An approver sees what the code wrote about the change, not the conversation that led to it.
 - Requests without a valid token are refused but not logged, because there is nobody to log them for.
 - Calls over the rate limit are logged too, so a signed-in person can make the log grow. Requests that are no tool calls are not limited.
-- Signing out of the console removes the cookie. A copy of it would work until it expires, one hour after signing in.
 - Whoever can write to the database can delete the newest minute of the call log, or all of it. `log:verify` shows the second, not the first. Whoever also holds the audit key can forge the log. A copy kept elsewhere is the defence against both.
 - Traces were checked against a test receiver that reads the OpenTelemetry JSON format, not against a tracing product.
 - Over stdio, a changed policy applies from the next connection on, not the next call.

@@ -195,13 +195,18 @@ describe("in a client that cannot", () => {
 });
 
 describe("the limits of a role", () => {
-  test("cover all credits on an order together", async () => {
+  test("cover all credits on an order together, and what goes beyond them needs somebody else", async () => {
     const order_id = nextOrder();
     const session = await context.signIn(ANA, "auto", () => yes);
-    expect(await refusal(session, "issue_order_credit", credit(order_id, 11))).toContain("at most 10%");
-    await ask(session, "issue_order_credit", credit(order_id, 6));
-    expect(await refusal(session, "issue_order_credit", credit(order_id, 6))).toContain("at most 10%");
+    const status = async (percent: number) =>
+      (await ask(session, "issue_order_credit", credit(order_id, percent))).status;
+    expect(await status(11)).toBe("awaiting");
+    expect(await status(6)).toBe("done");
+    expect(await status(6)).toBe("awaiting");
     expect(await credits(order_id)).toHaveLength(1);
+    expect(await refusal(session, "issue_order_credit", credit(order_id, 95))).toContain(
+      "cannot be more than its total",
+    );
   });
 
   test("hold when two credits are prepared before either is confirmed", async () => {
@@ -304,7 +309,7 @@ describe("when something breaks half-way", () => {
 
 describe("the ledger itself", () => {
   const propose = async (ledger: Ledger) => {
-    const what = { person: "x", tool: "add_customer_note", arguments_digest: "", params: {} };
+    const what = { person: "x", tool: "add_customer_note", arguments_digest: "", needs_approver: false, params: {} };
     const summary = { title: "", lines: [], approve_label: "" };
     return (await ledger.propose({ ...what, summary }))?.id as string;
   };

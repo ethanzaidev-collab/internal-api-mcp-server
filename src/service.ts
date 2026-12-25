@@ -7,13 +7,15 @@ import { createConsole } from "./console/app.ts";
 import { createLoginService } from "./login/app.ts";
 import { newSigningKey } from "./login/keys.ts";
 import { createCompanyApiClient } from "./mcp/company-api.ts";
-import { createInstance, DEFAULT_RATE_LIMIT } from "./mcp/instance.ts";
+import { announcerFor, createInstance, DEFAULT_RATE_LIMIT } from "./mcp/instance.ts";
 import { policyFromFile } from "./mcp/policy.ts";
+import type { TokenFormat } from "./mcp/tokens.ts";
 import { createProxy } from "./proxy/app.ts";
-import { configFile, readPeople } from "./shared/config-files.ts";
-import { listen } from "./shared/listen.ts";
+import { configFile, readClients, readPeople } from "./shared/config-files.ts";
+import { listen, tlsFromFiles } from "./shared/listen.ts";
 import { Signer } from "./shared/signer.ts";
 import { createTracer, NO_TRACING } from "./shared/tracing.ts";
+import { Admission } from "./store/admission.ts";
 import { CallLog } from "./store/call-log.ts";
 import { openDatabase } from "./store/database.ts";
 
@@ -36,6 +38,17 @@ const tracer = endpoint
   : NO_TRACING;
 const companyApi = () => createCompanyApiClient(env("COMPANY_API_URL"), env("COMPANY_API_KEY"), { tracer });
 const readOnly = process.env.READ_ONLY === "true";
+const list = (name: string) =>
+  optional(name)
+    ?.split(",")
+    .map((item) => item.trim());
+/** For a company's own identity system. Unset, tokens are expected as this repository's login service makes them. */
+const tokenFormat: TokenFormat = {
+  algorithms: list("TOKEN_ALGORITHMS"),
+  types: list("TOKEN_TYPES"),
+  personClaim: optional("PERSON_CLAIM"),
+  groupsClaim: optional("GROUPS_CLAIM"),
+};
 
 function wholeNumber(name: string, fallback: number): number {
   const value = Number(optional(name) ?? fallback);
@@ -65,6 +78,7 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
       issuer: env("ISSUER"),
       resource: env("PUBLIC_MCP_URL"),
       people: readPeople(optional("PEOPLE_FILE")),
+      clients: readClients(optional("CLIENTS_FILE")),
       password: optional("DEMO_PASSWORD") ?? "brindlecask-demo",
       signingKey: await newSigningKey(),
       console: { secret: env("CONSOLE_SECRET"), redirectUri: `${env("CONSOLE_URL")}/callback` },
@@ -90,7 +104,10 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
           burst: wholeNumber("RATE_LIMIT_BURST", DEFAULT_RATE_LIMIT.burst),
         },
         callLogDays: wholeNumber("CALL_LOG_DAYS", 90),
+        tokenFormat,
+        signInScopes: list("SIGN_IN_SCOPES"),
         consoleUrl: env("CONSOLE_URL"),
+        approvalWebhook: optional("APPROVAL_WEBHOOK_URL"),
         publicUrl: env("PUBLIC_MCP_URL"),
         issuer: env("ISSUER"),
         issuerReachableAt: optional("ISSUER_REACHABLE_AT"),
@@ -103,15 +120,28 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
     const db = await patiently("the database", () => openDatabase(env("DATABASE_URL")));
     const ledger = new Ledger(db);
     const rules = policy();
+    const admission = new Admission(db);
     return createConsole({
+      db,
+      personClaim: tokenFormat.personClaim,
+      groupsClaim: tokenFormat.groupsClaim,
+      idTokenAlgorithm: tokenFormat.algorithms?.[0],
       consoleUrl: env("CONSOLE_URL"),
       issuer: env("ISSUER"),
       issuerReachableAt: optional("ISSUER_REACHABLE_AT"),
       clientSecret: env("CONSOLE_SECRET"),
+      clientId: optional("CONSOLE_CLIENT_ID"),
       signer: new Signer(env("CONSOLE_SIGNING_KEY")),
       policy: rules,
       ledger,
-      approvals: new Approvals({ ledger, api: companyApi(), policy: rules, readOnly }),
+      approvals: new Approvals({
+        ledger,
+        api: companyApi(),
+        policy: rules,
+        readOnly,
+        announce: announcerFor({ consoleUrl: env("CONSOLE_URL"), approvalWebhook: optional("APPROVAL_WEBHOOK_URL") }),
+        groupsOf: (person) => admission.groupsOf(person),
+      }),
       log: new CallLog(db, "console", env("AUDIT_KEY")),
     });
   },
@@ -122,7 +152,8 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
 const name = process.argv[2] ?? "";
 const build = Object.hasOwn(SERVICES, name) ? SERVICES[name] : undefined;
 if (!build) throw new Error(`Usage: service.ts <${Object.keys(SERVICES).join(" | ")}>`);
-const server = await listen(wholeNumber("PORT", 8270), optional("HOST"));
+const tls = tlsFromFiles(optional("TLS_CERT_FILE"), optional("TLS_KEY_FILE"));
+const server = await listen(wholeNumber("PORT", 8270), optional("HOST"), tls);
 server.serve(await build());
 console.log(`${name} is ready on port ${server.port}`);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

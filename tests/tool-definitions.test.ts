@@ -14,9 +14,9 @@ const PINNED: Record<string, string> = {
   list_orders: "f69c074b84a0e495",
   get_order: "e05fdf7cf03da5f6",
   sales_summary: "01ac156e5a1f9c45",
-  add_customer_note: "993a0323a218151e",
-  issue_order_credit: "63405fc2a2996165",
-  check_action: "67cc8f7ee72e5a29",
+  add_customer_note: "60ef7b2b8aeca942",
+  issue_order_credit: "513ab74bf8238e10",
+  check_action: "975592e0ed5e68db",
 };
 
 test("the tool definitions are the reviewed ones", async () => {

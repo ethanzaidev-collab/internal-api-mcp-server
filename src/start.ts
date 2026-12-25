@@ -1,3 +1,4 @@
+import { tlsFromFiles } from "./shared/listen.ts";
 import { startStack } from "./stack.ts";
 
 const stack = await startStack({
@@ -5,6 +6,7 @@ const stack = await startStack({
   password: process.env.DEMO_PASSWORD || undefined,
   databaseUrl: process.env.DATABASE_URL || undefined,
   readOnly: process.env.READ_ONLY === "true",
+  tls: tlsFromFiles(process.env.TLS_CERT_FILE || undefined, process.env.TLS_KEY_FILE || undefined),
 });
 console.log(`MCP server    ${stack.mcpUrl}  (${stack.instances.map((i) => i.url).join(" and ")} behind a proxy)
 Console       ${stack.consoleUrl}  (approve changes; olga@brindlecask.example sees the call log)

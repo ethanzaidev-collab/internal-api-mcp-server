@@ -137,6 +137,7 @@ test("read-only also holds back changes that were approved before", async () => 
     person: ANA,
     tool: "add_customer_note",
     arguments_digest: "x",
+    needs_approver: false,
     params: { customer_id: "C-1001", region: "North", text: "Test" },
     summary: { title: "Test", lines: [], approve_label: "Test" },
   });
