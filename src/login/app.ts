@@ -1,0 +1,192 @@
+import { randomBytes } from "node:crypto";
+import express, { type Express, type Response } from "express";
+import type { JWK } from "jose";
+import Provider, { errors, type Interaction } from "oidc-provider";
+import { READ_SCOPE, WRITE_SCOPE } from "../shared/scopes.ts";
+import { sameSecret } from "../shared/secrets.ts";
+import { consentPage, problemPage, signInPage } from "./pages.ts";
+
+export const ACCESS_TOKEN_SECONDS = 600;
+const MAX_FAILURES = 5;
+const FAILURE_WINDOW_MS = 60_000;
+
+export interface LoginOptions {
+  issuer: string;
+  /** The one resource this service issues access tokens for: the public URL of the MCP server. */
+  resource: string;
+  people: { id: string; name: string }[];
+  password: string;
+  signingKey: JWK;
+}
+
+/**
+ * Stands in for the company's identity provider. OAuth itself is left to oidc-provider; what is written here is
+ * the two pages and the rule that a token is only ever issued for the MCP server.
+ */
+export function createLoginService({ issuer, resource, people, password, signingKey }: LoginOptions): Express {
+  const provider = new Provider(issuer, {
+    jwks: { keys: [signingKey] },
+    cookies: { keys: [randomBytes(32).toString("base64url")] },
+    clientDefaults: { id_token_signed_response_alg: "ES256" },
+    clientAuthMethods: ["none", "client_secret_basic", "client_secret_post"],
+    pkce: { required: () => true },
+    responseTypes: ["code"],
+    ttl: {
+      AccessToken: ACCESS_TOKEN_SECONDS,
+      AuthorizationCode: 60,
+      RefreshToken: 86_400,
+      Interaction: 600,
+      Session: 3600,
+      Grant: 86_400,
+    },
+    issueRefreshToken: async (_ctx, client) => client.grantTypeAllowed("refresh_token"),
+    // Clients put the scopes of their first request into their registration, and oidc-provider would then hold them to
+    // it: a client that first asked to read could never ask to write. The consent page decides about scopes, so the
+    // registered value is dropped.
+    extraClientMetadata: {
+      properties: ["scope"],
+      validator: (_ctx, _key, _value, metadata) => {
+        metadata.scope = undefined;
+      },
+    },
+    findAccount: (_ctx, sub) =>
+      people.some((p) => p.id === sub) ? { accountId: sub, claims: () => ({ sub }) } : undefined,
+    interactions: { url: (_ctx, interaction) => `/interaction/${interaction.uid}` },
+    features: {
+      devInteractions: { enabled: false },
+      userinfo: { enabled: false },
+      rpInitiatedLogout: { enabled: false },
+      revocation: { enabled: true },
+      // MCP clients that have never met this server register themselves here.
+      registration: { enabled: true },
+      resourceIndicators: {
+        enabled: true,
+        defaultResource: (_ctx, _client, oneOf) => oneOf ?? resource,
+        useGrantedResource: () => true,
+        getResourceServerInfo: (_ctx, indicator) => {
+          if (indicator !== resource) throw new errors.InvalidTarget();
+          return {
+            scope: `${READ_SCOPE} ${WRITE_SCOPE}`,
+            accessTokenTTL: ACCESS_TOKEN_SECONDS,
+            accessTokenFormat: "jwt",
+            jwt: { sign: { alg: "ES256" } },
+          };
+        },
+      },
+    },
+    renderError: (ctx, out) => {
+      ctx.type = "html";
+      ctx.body = problemPage(out.error_description ?? out.error);
+    },
+  });
+
+  const failures = new Map<string, number[]>();
+  const recentFailures = (login: string) =>
+    (failures.get(login) ?? []).filter((at) => at > Date.now() - FAILURE_WINDOW_MS);
+
+  const send = (res: Response, status: number, body: string, redirectUri?: unknown) => {
+    // Chromium applies form-action to the redirect that follows a form, so the client's address has to be listed.
+    const target = typeof redirectUri === "string" ? ` ${new URL(redirectUri).origin}` : "";
+    res
+      .status(status)
+      .set("Cache-Control", "no-store")
+      .set("Referrer-Policy", "no-referrer")
+      .set(
+        "Content-Security-Policy",
+        `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${target}; frame-ancestors 'none'; base-uri 'none'`,
+      )
+      .type("html")
+      .send(body);
+  };
+
+  const showConsent = async (res: Response, { uid, params, session, prompt }: Interaction) => {
+    const client = await provider.Client.find(String(params.client_id));
+    const missing = prompt.details.missingResourceScopes as Record<string, string[]> | undefined;
+    send(
+      res,
+      200,
+      consentPage({
+        uid,
+        person: people.find((p) => p.id === session?.accountId)?.name ?? "",
+        clientName: client?.clientName ?? "An app without a name",
+        redirectUri: String(params.redirect_uri),
+        scopes: missing?.[resource] ?? [],
+        optional: (scope) => scope !== READ_SCOPE,
+      }),
+      params.redirect_uri,
+    );
+  };
+
+  const app = express();
+  app.disable("x-powered-by");
+  // The provider builds its endpoint URLs from the Host header, so a request under any other name stops here.
+  app.use((req, res, next) => {
+    if (req.headers.host === new URL(issuer).host) next();
+    else res.status(403).json({ error: "Unknown host" });
+  });
+
+  app.get("/interaction/:uid", async (req, res) => {
+    const interaction = await provider.interactionDetails(req, res);
+    if (interaction.prompt.name === "login")
+      send(res, 200, signInPage(interaction.uid, people), interaction.params.redirect_uri);
+    else await showConsent(res, interaction);
+  });
+
+  const form = express.urlencoded({ extended: false, limit: "10kb" });
+
+  app.post("/interaction/:uid/login", form, async (req, res) => {
+    const { uid, prompt, params } = await provider.interactionDetails(req, res);
+    if (prompt.name !== "login") throw new errors.InvalidRequest("This step is already done");
+    const login = String(req.body?.login ?? "").toLowerCase();
+    const recent = recentFailures(login);
+    if (recent.length >= MAX_FAILURES) {
+      const wait = "Too many failed attempts for this account. Wait a minute, then try again.";
+      send(res, 429, signInPage(uid, people, wait), params.redirect_uri);
+      return;
+    }
+    const known = people.some((p) => p.id === login);
+    const correct = sameSecret(String(req.body?.password ?? ""), password);
+    if (!known || !correct) {
+      if (known) failures.set(login, [...recent, Date.now()]);
+      const wrong = "That email and password do not match an account.";
+      send(res, 401, signInPage(uid, people, wrong), params.redirect_uri);
+      return;
+    }
+    failures.delete(login);
+    await provider.interactionFinished(req, res, { login: { accountId: login } }, { mergeWithLastSubmission: false });
+  });
+
+  app.post("/interaction/:uid/consent", form, async (req, res) => {
+    const { prompt, params, session, grantId } = await provider.interactionDetails(req, res);
+    if (prompt.name !== "consent" || !session) throw new errors.InvalidRequest("This step is already done");
+    if (req.body?.decision !== "allow") {
+      const result = { error: "access_denied", error_description: "The person chose Cancel" };
+      await provider.interactionFinished(req, res, result, { mergeWithLastSubmission: false });
+      return;
+    }
+    const grant =
+      (grantId && (await provider.Grant.find(grantId))) ||
+      new provider.Grant({ accountId: session.accountId, clientId: String(params.client_id) });
+    const allowed = new Set([req.body.scope].flat());
+    const details = prompt.details as { missingOIDCScope?: string[]; missingResourceScopes?: Record<string, string[]> };
+    if (details.missingOIDCScope) grant.addOIDCScope(details.missingOIDCScope.join(" "));
+    for (const scope of details.missingResourceScopes?.[resource] ?? []) {
+      if (allowed.has(scope)) grant.addResourceScope(resource, scope);
+      else grant.rejectResourceScope(resource, scope);
+    }
+    const consent = { grantId: await grant.save() };
+    await provider.interactionFinished(req, res, { consent }, { mergeWithLastSubmission: true });
+  });
+
+  app.use(provider.callback());
+
+  app.use(((err, _req, res, _next) => {
+    const expected = err instanceof errors.OIDCProviderError;
+    if (!expected) console.error("login service:", err);
+    const message = expected
+      ? "This sign-in has expired or was already used. Go back to your app and start again."
+      : "";
+    send(res, expected ? 400 : 500, problemPage(message || "Something went wrong here. Try again in a moment."));
+  }) satisfies express.ErrorRequestHandler);
+  return app;
+}

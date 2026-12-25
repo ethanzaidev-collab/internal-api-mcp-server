@@ -1,0 +1,34 @@
+{
+  "roles": {
+    "sales": {
+      "title": "Sales representative",
+      "tools": ["find_customers", "list_orders"],
+      "hidden_fields": ["tax_id", "bank_account"]
+    },
+    "support": {
+      "title": "Support agent",
+      "tools": ["find_customers", "list_orders"],
+      "hidden_fields": ["tax_id", "bank_account", "credit_limit"]
+    },
+    "manager": {
+      "title": "Regional manager",
+      "tools": ["find_customers", "list_orders"],
+      "hidden_fields": ["bank_account"]
+    },
+    "finance": {
+      "title": "Finance",
+      "tools": ["find_customers", "list_orders"],
+      "hidden_fields": []
+    }
+  },
+  "people": {
+    "ana@brindlecask.example": { "role": "sales", "regions": ["North"] },
+    "ben@brindlecask.example": { "role": "sales", "regions": ["South"] },
+    "sam@brindlecask.example": { "role": "support", "regions": ["North"] },
+    "priya@brindlecask.example": { "role": "support", "regions": ["East"] },
+    "maya@brindlecask.example": { "role": "manager", "regions": ["North", "South"] },
+    "marcus@brindlecask.example": { "role": "manager", "regions": ["West"] },
+    "fiona@brindlecask.example": { "role": "finance", "regions": ["North", "South", "East", "West"] },
+    "felix@brindlecask.example": { "role": "finance", "regions": ["North", "South", "East", "West"] }
+  }
+}

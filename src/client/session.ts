@@ -1,0 +1,138 @@
+import {
+  Client,
+  type OAuthClientInformationMixed,
+  type OAuthClientProvider,
+  type OAuthDiscoveryState,
+  type OAuthTokens,
+  StreamableHTTPClientTransport,
+  UnauthorizedError,
+} from "@modelcontextprotocol/client";
+
+const CALLBACK = "http://127.0.0.1:8279/callback";
+
+/** Follows redirects and fills in forms the way a person with a browser would, so that sign-in needs no browser. */
+export class ScriptedBrowser {
+  readonly #cookies = new Map<string, string>();
+
+  async open(
+    url: string | URL,
+    form?: Record<string, string> | URLSearchParams,
+  ): Promise<{ url: URL; status: number; body: string }> {
+    let next = new URL(url);
+    let body = form && new URLSearchParams(form);
+    for (let hop = 0; hop < 12; hop++) {
+      const response = await fetch(next, {
+        method: body ? "POST" : "GET",
+        body,
+        redirect: "manual",
+        headers: { cookie: [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ") },
+      });
+      for (const line of response.headers.getSetCookie()) {
+        const [, name = "", value = ""] = /^([^=]+)=([^;]*)/.exec(line) ?? [];
+        if (value) this.#cookies.set(name, value);
+        else this.#cookies.delete(name);
+      }
+      const location = response.headers.get("location");
+      if (!location) return { url: next, status: response.status, body: await response.text() };
+      next = new URL(location, next);
+      body = undefined;
+      // Nothing listens on the callback address: the answer is in the address itself.
+      if (next.href.startsWith(CALLBACK)) return { url: next, status: 302, body: "" };
+    }
+    throw new Error("Too many redirects");
+  }
+}
+
+export interface SignInOptions {
+  person: string;
+  password: string;
+  /** Scopes to leave ticked on the consent page. */
+  allow?: string[];
+}
+
+/** Signs in on the login page and answers the consent page. Returns what the client gets back. */
+export async function signInAt(authorizationUrl: URL, { person, password, allow }: SignInOptions) {
+  const browser = new ScriptedBrowser();
+  let page = await browser.open(authorizationUrl);
+  const action = () => {
+    const path = /action="([^"]+)"/.exec(page.body)?.[1];
+    if (!path) throw new Error(`Expected a form, got status ${page.status} at ${page.url}`);
+    return new URL(path, page.url);
+  };
+  page = await browser.open(action(), { login: person, password });
+  if (page.status === 401 || page.status === 429) throw new Error("The login service refused the sign-in");
+  if (page.body) {
+    // The form repeats the field "scope", which a plain object cannot express.
+    const fields = new URLSearchParams({ decision: "allow" });
+    const offered = [...page.body.matchAll(/name="scope" value="([^"]+)"/g)].map((match) => match[1] as string);
+    for (const scope of allow ?? offered) fields.append("scope", scope);
+    page = await browser.open(action(), fields);
+  }
+  return page.url.searchParams;
+}
+
+class MemoryProvider implements OAuthClientProvider {
+  readonly redirectUrl = CALLBACK;
+  readonly clientMetadata = {
+    client_name: "Scripted client",
+    redirect_uris: [CALLBACK],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+  authorizationUrl?: URL;
+  #client?: OAuthClientInformationMixed;
+  #tokens?: OAuthTokens;
+  #verifier = "";
+  #discovery?: OAuthDiscoveryState;
+
+  clientInformation = () => this.#client;
+  saveClientInformation = (client: OAuthClientInformationMixed) => {
+    this.#client = client;
+  };
+  tokens = () => this.#tokens;
+  saveTokens = (tokens: OAuthTokens) => {
+    this.#tokens = tokens;
+  };
+  codeVerifier = () => this.#verifier;
+  saveCodeVerifier = (verifier: string) => {
+    this.#verifier = verifier;
+  };
+  discoveryState = () => this.#discovery;
+  saveDiscoveryState = (state: OAuthDiscoveryState) => {
+    this.#discovery = state;
+  };
+  redirectToAuthorization = (url: URL) => {
+    this.authorizationUrl = url;
+  };
+}
+
+export interface SessionOptions extends SignInOptions {
+  mcpUrl: string;
+  /** "auto" speaks the 2026-07-28 revision when the server does. "legacy" opens with the 2025 handshake. */
+  protocol?: "auto" | "legacy";
+}
+
+/**
+ * Connects as one person, starting from nothing but the server's URL: the refusal, the discovery documents,
+ * registration, sign-in, consent, the code exchange, and only then the first real request.
+ */
+export async function connectAs({ mcpUrl, protocol = "auto", ...signIn }: SessionOptions) {
+  const provider = new MemoryProvider();
+  const client = new Client(
+    { name: "scripted-client", version: "0.1.0" },
+    { versionNegotiation: { mode: protocol }, capabilities: {} },
+  );
+  const transport = () => new StreamableHTTPClientTransport(new URL(mcpUrl), { authProvider: provider });
+  const first = transport();
+  try {
+    await client.connect(first);
+    throw new Error("The server let a client in without a token");
+  } catch (err) {
+    if (!(err instanceof UnauthorizedError)) throw err;
+  }
+  if (!provider.authorizationUrl) throw new Error("The client was not sent to sign in");
+  await first.finishAuth(await signInAt(provider.authorizationUrl, signIn));
+  await client.connect(transport());
+  return { client, accessToken: provider.tokens()?.access_token as string };
+}
