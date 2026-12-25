@@ -24,6 +24,10 @@ test.each<[string, (p: Broken) => void]>([
   ["no regions, which could be read as all of them", (p) => (p.people[ANA].regions = [])],
   ["a tool that does not exist", (p) => p.roles.sales.tools.push("drop_tables")],
   ["a hidden field that does not exist", (p) => p.roles.sales.hidden_fields.push("tax_ids")],
+  ["a tool that changes something, without the tool that reports on it", (p) => p.roles.support.tools.pop()],
+  ["credits for a role that has no limit for them", (p) => (p.roles.sales.max_credit_percent = 0)],
+  ["a credit limit for a role that cannot give credits", (p) => (p.roles.support.max_credit_percent = 5)],
+  ["a limit above the whole order", (p) => (p.roles.finance.max_credit_percent = 101)],
   ["a misspelt setting", (p) => (p.roles.sales.hiden_fields = [])],
   ["a missing setting", (p) => delete p.roles.sales.hidden_fields],
 ])("refuses %s", (_, damage) => {

@@ -17,16 +17,44 @@ export interface LoginOptions {
   people: { id: string; name: string }[];
   password: string;
   signingKey: JWK;
+  /** The company's own console: the page for approvals and the call log. */
+  console: { secret: string; redirectUri: string };
+  /** Host names under which other services reach this one. Their requests are treated as if made to the issuer. */
+  internalHosts?: string[];
 }
 
 /**
  * Stands in for the company's identity provider. OAuth itself is left to oidc-provider; what is written here is
  * the two pages and the rule that a token is only ever issued for the MCP server.
  */
-export function createLoginService({ issuer, resource, people, password, signingKey }: LoginOptions): Express {
+export const CONSOLE_CLIENT = "console";
+
+export function createLoginService(options: LoginOptions): Express {
+  const { issuer, resource, people, password, signingKey } = options;
   const provider = new Provider(issuer, {
     jwks: { keys: [signingKey] },
     cookies: { keys: [randomBytes(32).toString("base64url")] },
+    clients: [
+      {
+        client_id: CONSOLE_CLIENT,
+        client_secret: options.console.secret,
+        client_name: "Brindlecask console",
+        redirect_uris: [options.console.redirectUri],
+        grant_types: ["authorization_code"],
+      },
+    ],
+    // The console belongs to the company, so nobody is asked whether it may know who they are. It learns only that.
+    loadExistingGrant: async (ctx) => {
+      const { client, session, result } = ctx.oidc;
+      if (client?.clientId === CONSOLE_CLIENT) {
+        const grant = new ctx.oidc.provider.Grant({ clientId: CONSOLE_CLIENT, accountId: session?.accountId });
+        grant.addOIDCScope("openid");
+        await grant.save();
+        return grant;
+      }
+      const grantId = result?.consent?.grantId ?? (client && session?.grantIdFor(client.clientId));
+      return grantId ? ctx.oidc.provider.Grant.find(grantId) : undefined;
+    },
     clientDefaults: { id_token_signed_response_alg: "ES256" },
     clientAuthMethods: ["none", "client_secret_basic", "client_secret_post"],
     pkce: { required: () => true },
@@ -35,6 +63,7 @@ export function createLoginService({ issuer, resource, people, password, signing
       AccessToken: ACCESS_TOKEN_SECONDS,
       AuthorizationCode: 60,
       RefreshToken: 86_400,
+      IdToken: 600,
       Interaction: 600,
       Session: 3600,
       Grant: 86_400,
@@ -61,10 +90,10 @@ export function createLoginService({ issuer, resource, people, password, signing
       registration: { enabled: true },
       resourceIndicators: {
         enabled: true,
-        defaultResource: (_ctx, _client, oneOf) => oneOf ?? resource,
+        defaultResource: (_ctx, client, oneOf) => oneOf ?? (client.clientId === CONSOLE_CLIENT ? [] : resource),
         useGrantedResource: () => true,
-        getResourceServerInfo: (_ctx, indicator) => {
-          if (indicator !== resource) throw new errors.InvalidTarget();
+        getResourceServerInfo: (_ctx, indicator, client) => {
+          if (indicator !== resource || client.clientId === CONSOLE_CLIENT) throw new errors.InvalidTarget();
           return {
             scope: `${READ_SCOPE} ${WRITE_SCOPE}`,
             accessTokenTTL: ACCESS_TOKEN_SECONDS,
@@ -120,8 +149,10 @@ export function createLoginService({ issuer, resource, people, password, signing
   const app = express();
   app.disable("x-powered-by");
   // The provider builds its endpoint URLs from the Host header, so a request under any other name stops here.
+  const { host } = new URL(issuer);
   app.use((req, res, next) => {
-    if (req.headers.host === new URL(issuer).host) next();
+    if (options.internalHosts?.includes(String(req.headers.host))) req.headers.host = host;
+    if (req.headers.host === host) next();
     else res.status(403).json({ error: "Unknown host" });
   });
 

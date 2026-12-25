@@ -1,8 +1,14 @@
 import { expect, test } from "vitest";
-import { ANA, ask, json, PRIYA, post, rawRequest, useStack } from "./support/harness.ts";
+import { ANA, ask, json, PRIYA, post, rawRequest, refusal, useStack } from "./support/harness.ts";
 
-const context = useStack();
-const bearer = async (person = ANA) => ({ authorization: `Bearer ${(await context.signIn(person)).accessToken}` });
+let broken = false;
+const context = useStack({
+  wrapApi: (api) => ({
+    ...api,
+    listOrders: (query) => (broken ? Promise.reject(new Error("connect secret.internal:5432")) : api.listOrders(query)),
+  }),
+});
+const bearer = async (person = ANA) => ({ authorization: `Bearer ${(await context.signIn(person)).accessToken()}` });
 
 test("both protocol generations get the same answer from the same address", async () => {
   const [modern, legacy] = [await context.signIn(ANA), await context.signIn(ANA, "legacy")];
@@ -64,32 +70,21 @@ test("a request under a foreign Host or Origin is refused before the token is lo
 
 test("wrong arguments come back as something the model can fix", async () => {
   const session = await context.signIn(ANA);
-  const refusal = (args: Record<string, unknown>) =>
-    ask(session, "list_orders", args).then(
-      () => "",
-      (e: Error) => e.message,
-    );
-  expect(await refusal({ customer_id: "Maple Griddle" })).toContain("Use find_customers to look it up");
-  expect(await refusal({ status: "late" })).toMatch(/open.*shipped.*delivered.*cancelled/);
-  expect(await refusal({ customer: "C-1037" })).toContain("customer");
-  expect(await refusal({ placed_from: "2026-02-01", placed_to: "2026-01-01" })).toContain("Swap the two dates");
+  const wrong = (args: Record<string, unknown>) => refusal(session, "list_orders", args);
+  expect(await wrong({ customer_id: "Maple Griddle" })).toContain("Use find_customers to look it up");
+  expect(await wrong({ status: "late" })).toMatch(/open.*shipped.*delivered.*cancelled/);
+  expect(await wrong({ customer: "C-1037" })).toContain("customer");
+  expect(await wrong({ placed_from: "2026-02-01", placed_to: "2026-01-01" })).toContain("Swap the two dates");
 });
 
 test("a failure upstream gives the client a reference and no internals", async () => {
   const session = await context.signIn(PRIYA);
-  const { createServer } = await import("../src/mcp/server.ts");
-  const { InMemoryTransport, Client } = await import("@modelcontextprotocol/client");
-  const { PageHandles } = await import("../src/mcp/page-handles.ts");
-  const { createCompanyApiClient } = await import("../src/mcp/company-api.ts");
-  const server = createServer({
-    access: { person: PRIYA, role: "support", regions: ["East"], tools: new Set(["list_orders"]), hidden: new Set() },
-    api: createCompanyApiClient(context.stack.companyApiUrl, "wrong-key"),
-    handles: new PageHandles("k".repeat(32)),
-  });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "t", version: "0" });
-  await Promise.all([server.connect(a), client.connect(b)]);
-  const message = await ask({ ...session, client }, "list_orders").catch((err: Error) => err.message);
-  expect(message).toMatch(/reference [0-9a-f]{8}/);
-  expect(message).not.toMatch(/401|127\.0\.0\.1|orders\b.*GET/);
+  broken = true;
+  try {
+    const message = await refusal(session, "list_orders");
+    expect(message).toMatch(/reference [0-9a-f]{8}/);
+    expect(message).not.toContain("secret.internal");
+  } finally {
+    broken = false;
+  }
 });

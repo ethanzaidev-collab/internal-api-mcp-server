@@ -1,59 +1,82 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { exportJWK, generateKeyPair, type JWK } from "jose";
+import type { JWK } from "jose";
+import { Approvals } from "./actions/approvals.ts";
+import { Ledger } from "./actions/ledger.ts";
 import { type CompanyApiOptions, createCompanyApi } from "./company-api/app.ts";
 import { generateDataset } from "./company-api/dataset.ts";
+import { createConsole } from "./console/app.ts";
 import { createLoginService } from "./login/app.ts";
-import { createMcpApp, fetchOAuthMetadata } from "./mcp/app.ts";
-import { createCompanyApiClient } from "./mcp/company-api.ts";
-import { PageHandles } from "./mcp/page-handles.ts";
+import { newSigningKey } from "./login/keys.ts";
+import { type CompanyApi, createCompanyApiClient } from "./mcp/company-api.ts";
+import { createInstance } from "./mcp/instance.ts";
 import { type Policy, policyFromFile } from "./mcp/policy.ts";
+import { createProxy } from "./proxy/app.ts";
+import { configFile, readPeople } from "./shared/config-files.ts";
 import { listen } from "./shared/listen.ts";
+import { Signer } from "./shared/signer.ts";
+import { CallLog } from "./store/call-log.ts";
+import { type Database, openDatabase } from "./store/database.ts";
+import type { RateLimit } from "./store/rate-limiter.ts";
 
-const config = (name: string) => new URL(`../config/${name}`, import.meta.url);
+const ANY_PORT = { proxy: 0, instances: [0, 0], companyApi: 0, login: 0, console: 0 };
 
 export interface StackOptions {
-  ports?: { mcp: number; companyApi: number; login: number };
+  ports?: typeof ANY_PORT;
   password?: string;
+  /** Without it, an embedded database that lives as long as this process. */
+  databaseUrl?: string;
   policy?: () => Policy;
+  readOnly?: boolean;
+  rateLimit?: RateLimit;
   onUpstreamRequest?: CompanyApiOptions["onRequest"];
+  /** Lets tests put something between the server and the company API. */
+  wrapApi?: (api: CompanyApi) => CompanyApi;
 }
 
 export interface Stack {
+  /** The address people use. It belongs to the proxy. */
   mcpUrl: string;
   issuer: string;
+  consoleUrl: string;
   companyApiUrl: string;
   password: string;
   /** The login service's private key. Tests sign their forged tokens with it. */
   signingKey: JWK;
+  db: Database;
+  instances: { name: string; url: string; stop(): Promise<void> }[];
   close(): Promise<void>;
 }
 
 /**
- * Starts the simulated company API, the login service and the MCP server in one process, on loopback, with secrets
- * made up for this run. Each part still only knows the others by URL, as it would in separate processes.
+ * Starts everything in one process, on loopback, with secrets made up for this run: the simulated company API, the
+ * login service, two server instances behind a proxy, and the console. Each part still only knows the others by
+ * URL, as it does when they run as separate containers.
  */
 export async function startStack(options: StackOptions = {}): Promise<Stack> {
-  const ports = options.ports ?? { mcp: 0, companyApi: 0, login: 0 };
+  const ports = options.ports ?? ANY_PORT;
   const password = options.password ?? "brindlecask-demo";
-  const serviceKey = randomBytes(32).toString("base64url");
-  const { privateKey } = await generateKeyPair("ES256", { extractable: true });
-  const signingKey: JWK = { ...(await exportJWK(privateKey)), kid: "login-1", alg: "ES256", use: "sig" };
+  const secret = () => randomBytes(32).toString("base64url");
+  const serviceKey = secret();
+  const signingKey = await newSigningKey();
+  const policy = options.policy ?? policyFromFile(configFile("policy.json"));
 
-  const started: { close(): Promise<void> }[] = [];
+  const cleanup: (() => unknown)[] = [];
+  const close = async () => {
+    for (const step of cleanup.reverse()) await step();
+  };
   const open = async (port: number) => {
     const listening = await listen(port);
-    started.push(listening);
+    cleanup.push(listening.close);
     return { ...listening, url: `http://127.0.0.1:${listening.port}` };
   };
-  const close = async () => {
-    await Promise.all(started.map((s) => s.close()));
-  };
   try {
+    const db = await openDatabase(options.databaseUrl);
+    cleanup.push(() => db.close());
     const companyApi = await open(ports.companyApi);
     const login = await open(ports.login);
-    const mcp = await open(ports.mcp);
-    const mcpUrl = `${mcp.url}/mcp`;
+    const consoleServer = await open(ports.console);
+    const proxy = await open(ports.proxy);
+    const mcpUrl = `${proxy.url}/mcp`;
 
     companyApi.serve(
       createCompanyApi({
@@ -63,18 +86,77 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
         onRequest: options.onUpstreamRequest,
       }),
     );
-    const people = JSON.parse(readFileSync(config("people.json"), "utf8"));
-    login.serve(createLoginService({ issuer: login.url, resource: mcpUrl, people, password, signingKey }));
-    mcp.serve(
-      createMcpApp({
-        publicUrl: mcpUrl,
-        oauthMetadata: await fetchOAuthMetadata(login.url),
-        policy: options.policy ?? policyFromFile(config("policy.json")),
-        api: createCompanyApiClient(companyApi.url, serviceKey),
-        handles: new PageHandles(randomBytes(32).toString("base64url")),
+    const consoleSecret = secret();
+    login.serve(
+      createLoginService({
+        issuer: login.url,
+        resource: mcpUrl,
+        people: readPeople(),
+        password,
+        signingKey,
+        console: { secret: consoleSecret, redirectUri: `${consoleServer.url}/callback` },
       }),
     );
-    return { mcpUrl, issuer: login.url, companyApiUrl: companyApi.url, password, signingKey, close };
+
+    const client = createCompanyApiClient(companyApi.url, serviceKey);
+    const api = options.wrapApi?.(client) ?? client;
+    const { readOnly, rateLimit } = options;
+    const signer = new Signer(secret());
+    const instances: Stack["instances"] = [];
+    for (const [i, port] of ports.instances.entries()) {
+      const server = await open(port);
+      const name = `mcp-${"ab"[i] ?? i}`;
+      const instance = await createInstance({
+        instance: name,
+        db,
+        api,
+        policy,
+        signer,
+        readOnly,
+        rateLimit,
+        consoleUrl: consoleServer.url,
+        publicUrl: mcpUrl,
+        issuer: login.url,
+      });
+      server.serve(instance.app);
+      cleanup.push(instance.stop);
+      let running = true;
+      const stop = async () => {
+        if (!running) return;
+        running = false;
+        instance.stop();
+        cleanup.splice(cleanup.indexOf(server.close), 1);
+        await server.close();
+      };
+      instances.push({ name, url: server.url, stop });
+    }
+    proxy.serve(createProxy(instances.map((i) => i.url)));
+
+    const ledger = new Ledger(db);
+    consoleServer.serve(
+      createConsole({
+        consoleUrl: consoleServer.url,
+        issuer: login.url,
+        clientSecret: consoleSecret,
+        signer: new Signer(secret()),
+        policy,
+        ledger,
+        approvals: new Approvals({ ledger, api, policy, readOnly }),
+        log: new CallLog(db, "console"),
+      }),
+    );
+    const { url: issuer } = login;
+    return {
+      mcpUrl,
+      issuer,
+      consoleUrl: consoleServer.url,
+      companyApiUrl: companyApi.url,
+      password,
+      signingKey,
+      db,
+      instances,
+      close,
+    };
   } catch (err) {
     await close();
     throw err;

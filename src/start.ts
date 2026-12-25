@@ -1,12 +1,15 @@
 import { startStack } from "./stack.ts";
 
 const stack = await startStack({
-  ports: { mcp: 8270, companyApi: 8273, login: 8274 },
+  ports: { proxy: 8270, instances: [8271, 8272], companyApi: 8273, login: 8274, console: 8275 },
   password: process.env.DEMO_PASSWORD || undefined,
+  databaseUrl: process.env.DATABASE_URL || undefined,
+  readOnly: process.env.READ_ONLY === "true",
 });
-console.log(`MCP server    ${stack.mcpUrl}
+console.log(`MCP server    ${stack.mcpUrl}  (${stack.instances.map((i) => i.url).join(" and ")} behind a proxy)
+Console       ${stack.consoleUrl}  (approve changes; olga@brindlecask.example sees the call log)
 Login service ${stack.issuer}
-Company API   ${stack.companyApiUrl}/openapi.json (simulated)
+Company API   ${stack.companyApiUrl}/openapi.json  (simulated)
 
 Demo accounts are in config/people.json, for example ana@brindlecask.example. Stop with Ctrl+C.`);
 

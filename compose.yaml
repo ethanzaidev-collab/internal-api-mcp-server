@@ -1,0 +1,99 @@
+# Every part as its own process, with PostgreSQL. First `npm run setup` once, which writes the secrets into .env.
+# Ports are published on this machine only.
+name: internal-api-mcp-server
+
+x-service: &service
+  image: internal-api-mcp-server
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-shared: &shared
+  HOST: 0.0.0.0
+  ISSUER: http://127.0.0.1:8274
+  ISSUER_REACHABLE_AT: http://login:8274
+  PUBLIC_MCP_URL: http://127.0.0.1:8270/mcp
+  CONSOLE_URL: http://127.0.0.1:8275
+  COMPANY_API_URL: http://company-api:8273
+
+x-mcp: &mcp
+  <<: *shared
+  COMPANY_API_KEY: ${COMPANY_API_KEY:?run npm run setup first}
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres
+  SIGNING_KEY: ${SIGNING_KEY}
+  READ_ONLY: ${READ_ONLY:-false}
+  RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-60}
+  RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-30}
+  CALL_LOG_DAYS: ${CALL_LOG_DAYS:-90}
+
+services:
+  proxy:
+    <<: *service
+    build: .
+    container_name: internal-api-mcp-server-proxy
+    command: [proxy]
+    environment: { HOST: 0.0.0.0, PORT: 8270, TARGETS: "http://mcp-a:8271,http://mcp-b:8272" }
+    ports: ["127.0.0.1:8270:8270"]
+    depends_on: [mcp-a, mcp-b]
+
+  mcp-a:
+    <<: *service
+    container_name: internal-api-mcp-server-mcp-a
+    command: [mcp]
+    environment: { <<: *mcp, INSTANCE: mcp-a, PORT: 8271 }
+    depends_on: { postgres: { condition: service_healthy } }
+
+  mcp-b:
+    <<: *service
+    container_name: internal-api-mcp-server-mcp-b
+    command: [mcp]
+    environment: { <<: *mcp, INSTANCE: mcp-b, PORT: 8272 }
+    depends_on: { postgres: { condition: service_healthy } }
+
+  company-api:
+    <<: *service
+    container_name: internal-api-mcp-server-company-api
+    command: [company-api]
+    environment: { <<: *shared, PORT: 8273, COMPANY_API_KEY: "${COMPANY_API_KEY}" }
+
+  login:
+    <<: *service
+    container_name: internal-api-mcp-server-login
+    command: [login]
+    environment:
+      <<: *shared
+      PORT: 8274
+      CONSOLE_SECRET: ${CONSOLE_SECRET}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      INTERNAL_HOSTS: login:8274
+    ports: ["127.0.0.1:8274:8274"]
+
+  console:
+    <<: *service
+    container_name: internal-api-mcp-server-console
+    command: [console]
+    environment:
+      <<: *mcp
+      PORT: 8275
+      CONSOLE_SECRET: ${CONSOLE_SECRET}
+      CONSOLE_SIGNING_KEY: ${CONSOLE_SIGNING_KEY}
+    ports: ["127.0.0.1:8275:8275"]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  postgres:
+    image: postgres:17
+    container_name: internal-api-mcp-server-postgres
+    environment: { POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" }
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  data:
+    name: internal-api-mcp-server-data

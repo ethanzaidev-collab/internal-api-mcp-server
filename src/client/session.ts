@@ -1,5 +1,6 @@
 import {
   Client,
+  type ElicitResult,
   type OAuthClientInformationMixed,
   type OAuthClientProvider,
   type OAuthDiscoveryState,
@@ -13,6 +14,8 @@ const CALLBACK = "http://127.0.0.1:8279/callback";
 /** Follows redirects and fills in forms the way a person with a browser would, so that sign-in needs no browser. */
 export class ScriptedBrowser {
   readonly #cookies = new Map<string, string>();
+  /** The Origin header that a browser sends along with a form from the page that is open now. */
+  #formOrigin = "null";
 
   async open(
     url: string | URL,
@@ -25,7 +28,10 @@ export class ScriptedBrowser {
         method: body ? "POST" : "GET",
         body,
         redirect: "manual",
-        headers: { cookie: [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ") },
+        headers: {
+          cookie: [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+          ...(body && { origin: this.#formOrigin }),
+        },
       });
       for (const line of response.headers.getSetCookie()) {
         const [, name = "", value = ""] = /^([^=]+)=([^;]*)/.exec(line) ?? [];
@@ -33,6 +39,7 @@ export class ScriptedBrowser {
         else this.#cookies.delete(name);
       }
       const location = response.headers.get("location");
+      this.#formOrigin = response.headers.get("referrer-policy") === "no-referrer" ? "null" : next.origin;
       if (!location) return { url: next, status: response.status, body: await response.text() };
       next = new URL(location, next);
       body = undefined;
@@ -50,23 +57,30 @@ export interface SignInOptions {
   allow?: string[];
 }
 
+/** The address that the first form on a page is sent to. */
+export function formAction(page: { url: URL; status: number; body: string }): URL {
+  const path = /<form[^>]* action="(?!\/logout)([^"]+)"/.exec(page.body)?.[1];
+  if (!path) throw new Error(`Expected a form, got status ${page.status} at ${page.url}`);
+  return new URL(path, page.url);
+}
+
 /** Signs in on the login page and answers the consent page. Returns what the client gets back. */
-export async function signInAt(authorizationUrl: URL, { person, password, allow }: SignInOptions) {
-  const browser = new ScriptedBrowser();
+export async function signInAt(
+  authorizationUrl: URL,
+  { person, password, allow }: SignInOptions,
+  browser = new ScriptedBrowser(),
+) {
   let page = await browser.open(authorizationUrl);
-  const action = () => {
-    const path = /action="([^"]+)"/.exec(page.body)?.[1];
-    if (!path) throw new Error(`Expected a form, got status ${page.status} at ${page.url}`);
-    return new URL(path, page.url);
-  };
-  page = await browser.open(action(), { login: person, password });
-  if (page.status === 401 || page.status === 429) throw new Error("The login service refused the sign-in");
-  if (page.body) {
+  if (page.body.includes('name="password"')) {
+    page = await browser.open(formAction(page), { login: person, password });
+    if (page.status === 401 || page.status === 429) throw new Error("The login service refused the sign-in");
+  }
+  if (page.body.includes('name="scope"')) {
     // The form repeats the field "scope", which a plain object cannot express.
     const fields = new URLSearchParams({ decision: "allow" });
     const offered = [...page.body.matchAll(/name="scope" value="([^"]+)"/g)].map((match) => match[1] as string);
     for (const scope of allow ?? offered) fields.append("scope", scope);
-    page = await browser.open(action(), fields);
+    page = await browser.open(formAction(page), fields);
   }
   return page.url.searchParams;
 }
@@ -107,32 +121,62 @@ class MemoryProvider implements OAuthClientProvider {
   };
 }
 
+/** Plays the person in front of a confirmation form. */
+export type FormFiller = (question: string) => ElicitResult | Promise<ElicitResult>;
+
 export interface SessionOptions extends SignInOptions {
   mcpUrl: string;
   /** "auto" speaks the 2026-07-28 revision when the server does. "legacy" opens with the 2025 handshake. */
   protocol?: "auto" | "legacy";
+  /** With it, the client tells the server that it can show forms. */
+  onForm?: FormFiller;
 }
+
+export type Session = Awaited<ReturnType<typeof connectAs>>;
 
 /**
  * Connects as one person, starting from nothing but the server's URL: the refusal, the discovery documents,
  * registration, sign-in, consent, the code exchange, and only then the first real request.
  */
-export async function connectAs({ mcpUrl, protocol = "auto", ...signIn }: SessionOptions) {
+export async function connectAs({ mcpUrl, protocol = "auto", onForm, ...signIn }: SessionOptions) {
   const provider = new MemoryProvider();
+  const browser = new ScriptedBrowser();
   const client = new Client(
-    { name: "scripted-client", version: "0.1.0" },
-    { versionNegotiation: { mode: protocol }, capabilities: {} },
+    { name: "scripted-client", version: "0.2.0" },
+    { versionNegotiation: { mode: protocol }, capabilities: onForm ? { elicitation: { form: {} } } : {} },
   );
-  const transport = () => new StreamableHTTPClientTransport(new URL(mcpUrl), { authProvider: provider });
-  const first = transport();
+  if (onForm) client.setRequestHandler("elicitation/create", ({ params }) => onForm(params.message));
+
+  const authorize = async (transport: StreamableHTTPClientTransport) => {
+    if (!provider.authorizationUrl) throw new Error("The client was not sent to sign in");
+    await transport.finishAuth(await signInAt(provider.authorizationUrl, signIn, browser));
+    provider.authorizationUrl = undefined;
+  };
+  const newTransport = () => new StreamableHTTPClientTransport(new URL(mcpUrl), { authProvider: provider });
+  const first = newTransport();
   try {
     await client.connect(first);
     throw new Error("The server let a client in without a token");
   } catch (err) {
     if (!(err instanceof UnauthorizedError)) throw err;
   }
-  if (!provider.authorizationUrl) throw new Error("The client was not sent to sign in");
-  await first.finishAuth(await signInAt(provider.authorizationUrl, signIn));
-  await client.connect(transport());
-  return { client, accessToken: provider.tokens()?.access_token as string };
+  await authorize(first);
+  const transport = newTransport();
+  await client.connect(transport);
+
+  return {
+    client,
+    browser,
+    accessToken: () => provider.tokens()?.access_token as string,
+    /** Calls a tool. When the server asks for a wider permission, goes back to the person for it and tries again. */
+    async call(name: string, args: Record<string, unknown> = {}) {
+      try {
+        return await client.callTool({ name, arguments: args });
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError) || !provider.authorizationUrl) throw err;
+        await authorize(transport);
+        return client.callTool({ name, arguments: args });
+      }
+    },
+  };
 }

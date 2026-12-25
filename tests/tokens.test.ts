@@ -25,7 +25,7 @@ async function mint(changes: JWTPayload = {}, header: object = {}, signer: Key =
   };
   const payload = Object.fromEntries(Object.entries({ ...claims, ...changes }).filter(([, v]) => v !== undefined));
   return new SignJWT(payload)
-    .setProtectedHeader({ alg: "ES256", typ: "at+jwt", kid: "login-1", ...header })
+    .setProtectedHeader({ alg: "ES256", typ: "at+jwt", kid: context.stack.signingKey.kid, ...header })
     .sign(signer);
 }
 const list = (token?: string) =>

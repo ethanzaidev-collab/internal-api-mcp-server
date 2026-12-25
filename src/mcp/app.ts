@@ -9,10 +9,9 @@ import { type AuthInfo, createMcpHandler, type OAuthMetadata } from "@modelconte
 import type { Express, RequestHandler } from "express";
 import { createRemoteJWKSet } from "jose";
 import { READ_SCOPE, WRITE_SCOPE } from "../shared/scopes.ts";
-import type { CompanyApi } from "./company-api.ts";
-import type { PageHandles } from "./page-handles.ts";
-import { type Access, accessFor, type Policy } from "./policy.ts";
-import { createServer } from "./server.ts";
+import { summarizeArguments } from "../store/call-log.ts";
+import { type Access, accessFor, type Policy, type ToolName } from "./policy.ts";
+import { createServer, type Services } from "./server.ts";
 import { createTokenVerifier } from "./tokens.ts";
 
 export interface McpAppOptions {
@@ -20,13 +19,16 @@ export interface McpAppOptions {
   publicUrl: string;
   /** The login service's own metadata document. */
   oauthMetadata: OAuthMetadata;
+  /** Where to fetch the login service's keys, when that differs from the address people use. */
+  jwksUrl?: string;
   policy: () => Policy;
-  api: CompanyApi;
-  handles: PageHandles;
+  services: Services;
+  /** Takes away every tool that changes something, whatever the roles say. */
+  readOnly?: boolean;
 }
 
-export async function fetchOAuthMetadata(issuer: string): Promise<OAuthMetadata> {
-  const response = await fetch(`${issuer}/.well-known/oauth-authorization-server`, {
+export async function fetchOAuthMetadata(issuer: string, reachableAt = issuer): Promise<OAuthMetadata> {
+  const response = await fetch(`${reachableAt}/.well-known/oauth-authorization-server`, {
     signal: AbortSignal.timeout(5_000),
   });
   if (!response.ok) throw new Error(`The login service answered ${response.status} for its metadata`);
@@ -35,14 +37,17 @@ export async function fetchOAuthMetadata(issuer: string): Promise<OAuthMetadata>
   return metadata;
 }
 
-export function createMcpApp({ publicUrl, oauthMetadata, policy, api, handles }: McpAppOptions): Express {
+export function createMcpApp(options: McpAppOptions): Express {
+  const { publicUrl, oauthMetadata, policy, services, readOnly } = options;
   const resource = new URL(publicUrl);
   const authenticate = requireBearerAuth({
     // The verifier checks the audience. The gate has no audience check of its own to configure.
     verifier: createTokenVerifier({
       issuer: oauthMetadata.issuer,
       resource: publicUrl,
-      keys: createRemoteJWKSet(new URL(String(oauthMetadata.jwks_uri))),
+      // Asks again for an unknown key, but not more than once in 5 seconds. The default of 30 would lock people out for
+      // half a minute after the login service restarts with a new key.
+      keys: createRemoteJWKSet(new URL(options.jwksUrl ?? String(oauthMetadata.jwks_uri)), { cooldownDuration: 5_000 }),
     }),
     requiredScopes: [READ_SCOPE],
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
@@ -50,7 +55,7 @@ export function createMcpApp({ publicUrl, oauthMetadata, policy, api, handles }:
 
   /** A valid token says who somebody is. What they may do comes from the policy, on every request. */
   const authorize: RequestHandler = (req, res, next) => {
-    const access = accessFor(policy(), String(req.auth?.extra?.person));
+    const access = accessFor(policy(), String(req.auth?.extra?.person), { readOnly });
     if (!access) {
       res.status(403).json({ error: "access_denied", error_description: "This account has no access to this server" });
       return;
@@ -59,8 +64,26 @@ export function createMcpApp({ publicUrl, oauthMetadata, policy, api, handles }:
     next();
   };
 
+  /**
+   * A tool that the role does not have is unknown to the protocol layer, which answers such a call by itself. The
+   * attempt still belongs in the log.
+   */
+  const recordForbiddenCalls: RequestHandler = async (req, _res, next) => {
+    const access = req.auth?.extra?.access as Access;
+    for (const message of [req.body].flat()) {
+      const { name, arguments: input, _meta: meta } = message?.params ?? {};
+      if (message?.method !== "tools/call" || access.tools.has(name as ToolName)) continue;
+      const tool = String(name).slice(0, 60);
+      const client = String(meta?.["io.modelcontextprotocol/clientInfo"]?.name ?? "not stated");
+      const { person, role } = access;
+      const call = { person, role, tool, arguments: summarizeArguments(input), client };
+      await services.log.refused(call, "role", `the role ${access.role} does not have this tool`);
+    }
+    next();
+  };
+
   const handler = createMcpHandler(
-    ({ authInfo }) => createServer({ access: authInfo?.extra?.access as Access, api, handles }),
+    ({ authInfo }) => createServer(authInfo?.extra?.access as Access, services, authInfo?.scopes),
     { onerror: (err) => console.error("mcp:", err.message) },
   );
   const node = toNodeHandler(handler);
@@ -79,6 +102,12 @@ export function createMcpApp({ publicUrl, oauthMetadata, policy, api, handles }:
       resourceName: "Brindlecask Supply",
     }),
   );
-  app.all(resource.pathname, authenticate, authorize, (req, res) => void node(req, res, req.body));
+  app.all(
+    resource.pathname,
+    authenticate,
+    authorize,
+    recordForbiddenCalls,
+    (req, res) => void node(req, res, req.body),
+  );
   return app;
 }

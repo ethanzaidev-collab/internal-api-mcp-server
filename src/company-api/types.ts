@@ -67,6 +67,28 @@ export interface Note {
   text: string;
 }
 
+export interface Credit {
+  id: string;
+  order_id: string;
+  region: Region;
+  amount_cents: number;
+  reason: string;
+  issued_by: string;
+  issued_on: string;
+}
+
+export const SALES_GROUPS = ["month", "category", "customer", "total"] as const;
+export type SalesGroup = (typeof SALES_GROUPS)[number];
+
+/** Sales of one region. Orders count on the day they were placed; cancelled orders do not count. */
+export interface SalesReport {
+  region: Region;
+  rows: { key: string; label: string; orders: number; sales_cents: number }[];
+  orders: number;
+  sales_cents: number;
+  credits_cents: number;
+}
+
 export interface Dataset {
   /** The data's "today". Relative dates are measured from here, so results do not change from day to day. */
   as_of: string;

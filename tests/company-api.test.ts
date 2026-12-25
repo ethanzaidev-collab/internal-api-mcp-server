@@ -17,11 +17,25 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 
+const send = async (path: string, body: object, idempotencyKey?: string) => {
+  const response = await fetch(`http://127.0.0.1:${server.port}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer right-key",
+      "content-type": "application/json",
+      ...(idempotencyKey && { "idempotency-key": idempotencyKey }),
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: await json(response) };
+};
+
 test("every route needs the service credential", async () => {
   for (const route of ROUTES) {
-    const path = route.path.replace(/\{\w+\}/g, "x");
-    expect((await get(path, "wrong-key")).status).toBe(401);
-    expect((await fetch(`http://127.0.0.1:${server.port}${path}`)).status).toBe(401);
+    const url = `http://127.0.0.1:${server.port}${route.path.replace(/\{\w+\}/g, "x")}`;
+    const method = route.method.toUpperCase();
+    expect((await fetch(url, { method, headers: { authorization: "Bearer wrong-key" } })).status).toBe(401);
+    expect((await fetch(url, { method })).status).toBe(401);
   }
 });
 
@@ -32,16 +46,51 @@ test("every route answers in the shape that its OpenAPI entry promises", async (
     invoiceId: "INV-5001",
     sku: "BC-101",
   };
+  const bodies: Record<string, object> = {
+    createCustomerNote: { text: "Test", author: "test" },
+    createOrderCredit: { amount_cents: 100, reason: "Test", issued_by: "test" },
+  };
   const { body: document } = await get("/openapi.json");
-  expect(Object.keys(document.paths)).toEqual(ROUTES.map((r) => r.path));
   for (const route of ROUTES) {
-    const { status, body } = await get(route.path.replace(/\{(\w+)\}/g, (_, name) => known[name] as string));
-    expect(status).toBe(200);
-    expect(route.response.parse(body)).toEqual(body);
-    const declared = document.paths[route.path].get.parameters.filter((p: { in: string }) => p.in === "path");
+    const entry = document.paths[route.path][route.method];
+    expect(entry.operationId).toBe(route.operationId);
+    const declared = entry.parameters.filter((p: { in: string }) => p.in === "path");
     expect(declared.map((p: { name: string }) => `{${p.name}}`)).toEqual(route.path.match(/\{\w+\}/g) ?? []);
-    if (route.params) expect((await get(route.path.replace(/\{\w+\}/g, "nope"))).status).toBe(404);
+    const query = route.operationId === "getSalesReport" ? "?region=North&from=2026-01-01&to=2026-03-31" : "";
+    const real = route.path.replace(/\{(\w+)\}/g, (_, name) => known[name] as string) + query;
+    const missing = route.path.replace(/\{\w+\}/g, "nope");
+    const body = bodies[route.operationId];
+    const answer = body ? await send(real, body, `shape ${route.operationId}`) : await get(real);
+    expect(answer.status, route.operationId).toBe(200);
+    expect(route.response.parse(answer.body)).toEqual(answer.body);
+    if (route.params) {
+      const { status } = body ? await send(missing, body, `missing ${route.operationId}`) : await get(missing);
+      expect(status).toBe(404);
+    }
   }
+});
+
+test("a change needs an idempotency key, and the same key never changes anything twice", async () => {
+  const path = "/orders/SO-1044/credits";
+  const credit = { amount_cents: 500, reason: "Test", issued_by: "test" };
+  expect((await send(path, credit)).status).toBe(400);
+  const answers = await Promise.all(Array.from({ length: 5 }, () => send(path, credit, "k1")));
+  expect(new Set(answers.map((a) => a.body.id)).size).toBe(1);
+  expect((await get(path)).body.total).toBe(1);
+  expect((await send(path, { ...credit, amount_cents: 501 }, "k1")).status).toBe(422);
+  expect((await get(path)).body.total).toBe(1);
+});
+
+test("credits cannot exceed the order, and a stale view of the order is refused", async () => {
+  const order = data.orders.find((o) => o.id === "SO-1045");
+  const path = "/orders/SO-1045/credits";
+  const credit = (amount_cents: number, extra = {}) => ({ amount_cents, reason: "Test", issued_by: "test", ...extra });
+  const total = order?.total_cents as number;
+  expect((await send(path, credit(total + 1), "a")).status).toBe(409);
+  expect((await send(path, credit(total - 1, { if_credited_cents: 0 }), "b")).status).toBe(200);
+  expect((await send(path, credit(1, { if_credited_cents: 0 }), "c")).body.error).toContain("Another credit");
+  expect((await send(path, credit(2), "d")).status).toBe(409);
+  expect((await send("/orders/SO-1043/credits", credit(1), "e")).body.error).toContain("cancelled");
 });
 
 test("filters and pages", async () => {

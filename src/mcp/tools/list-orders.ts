@@ -3,13 +3,13 @@ import { ORDER_STATUSES, type Order, REGIONS } from "../../company-api/types.ts"
 import { ToolError } from "../errors.ts";
 import {
   assertVisible,
-  defineTool,
   dollars,
-  noSuchCustomer,
   PAGE_SIZE,
   pageInfo,
+  readTool,
   resolveQuery,
   UNTRUSTED,
+  visibleCustomer,
 } from "./tool.ts";
 
 const order = z.object({
@@ -34,11 +34,11 @@ const present = (o: Order): z.input<typeof order> => ({
   total_usd: dollars(o.total_cents),
 });
 
-export const listOrders = defineTool({
+export const listOrders = readTool({
   name: "list_orders",
   title: "List orders",
   description:
-    "List orders, newest first, for one customer or for everything the signed-in person can see. Filter by status or by the date the order was placed. Use it for questions such as what a customer ordered last month or which orders are still open. To filter by customer you need the customer_id: get it from find_customers, do not guess it. Do not add up pages of orders to answer a question about sales totals.",
+    "List orders, newest first, for one customer or for everything the signed-in person can see. Filter by status or by the date the order was placed. Use it for questions such as what a customer ordered last month or which orders are still open. To filter by customer you need the customer_id: get it from find_customers, do not guess it. It gives one line per order: use get_order for what was in it. Do not add up orders yourself to answer a question about sales totals.",
   input: z.strictObject({
     customer_id: z
       .string()
@@ -62,17 +62,13 @@ export const listOrders = defineTool({
     notice: z.string().optional(),
     about_the_text: z.string(),
   }),
-  readOnly: true,
   async run(input, context) {
     const { access, api } = context;
     const { query, offset } = resolveQuery("list_orders", input, context);
     if (query.placed_from && query.placed_to && query.placed_from > query.placed_to) {
       throw new ToolError("placed_from is after placed_to. Swap the two dates.");
     }
-    if (query.customer_id) {
-      const customer = await api.getCustomer(query.customer_id);
-      if (!customer || !access.regions.includes(customer.region)) throw noSuchCustomer(query.customer_id, access);
-    }
+    if (query.customer_id) await visibleCustomer(query.customer_id, context);
     const page = await api.listOrders({ ...query, region: access.regions, limit: PAGE_SIZE, offset });
     assertVisible(page.items, access);
     return {

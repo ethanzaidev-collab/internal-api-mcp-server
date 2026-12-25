@@ -2,7 +2,7 @@ import express, { type Express } from "express";
 import * as z from "zod";
 import { sameSecret } from "../shared/secrets.ts";
 import { openApiDocument } from "./openapi.ts";
-import { ROUTES } from "./routes.ts";
+import { Refusal, ROUTES } from "./routes.ts";
 import type { Dataset } from "./types.ts";
 
 export interface CompanyApiOptions {
@@ -29,16 +29,41 @@ export function createCompanyApi({ data, serviceKey, url, onRequest }: CompanyAp
     if (presented && sameSecret(presented, serviceKey)) next();
     else res.status(401).json({ error: "The service credential is missing or wrong" });
   });
+  app.use(express.json({ limit: "20kb" }));
+  const state = { ...data, notes: [...data.notes], credits: [] };
+  /** First answers by Idempotency-Key. A real system keeps these in its database. */
+  const answers = new Map<string, { request: string; status: number; body: unknown }>();
   for (const route of ROUTES) {
     app[route.method](route.path.replace(/\{(\w+)\}/g, ":$1"), (req, res) => {
       const query = (route.query ?? z.object({})).strict().safeParse(req.query);
-      if (!query.success) {
-        res.status(400).json({ error: z.prettifyError(query.error) });
+      const body = (route.body ?? z.object({})).strict().safeParse(req.body ?? {});
+      const wrong = query.error ?? body.error;
+      if (wrong) {
+        res.status(400).json({ error: z.prettifyError(wrong) });
         return;
       }
-      const result = route.handle(data, { ...query.data, ...req.params });
-      if (result === undefined) res.status(404).json({ error: "Not found" });
-      else res.json(result);
+      const key = req.get("idempotency-key");
+      if (route.body && !key) {
+        res.status(400).json({ error: "Idempotency-Key is missing" });
+        return;
+      }
+      const request = JSON.stringify([req.path, body.data]);
+      const earlier = route.body && key ? answers.get(key) : undefined;
+      if (earlier) {
+        if (earlier.request === request) res.status(earlier.status).json(earlier.body);
+        else res.status(422).json({ error: "This Idempotency-Key was used for a different request" });
+        return;
+      }
+      let answer: { status: number; body: unknown };
+      try {
+        const result = route.handle(state, { ...query.data, ...body.data, ...req.params });
+        answer = result === undefined ? { status: 404, body: { error: "Not found" } } : { status: 200, body: result };
+      } catch (err) {
+        if (!(err instanceof Refusal)) throw err;
+        answer = { status: 409, body: { error: err.message } };
+      }
+      if (route.body && key) answers.set(key, { request, ...answer });
+      res.status(answer.status).json(answer.body);
     });
   }
   app.use((_req, res) => {

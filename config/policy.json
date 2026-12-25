@@ -2,33 +2,103 @@
   "roles": {
     "sales": {
       "title": "Sales representative",
-      "tools": ["find_customers", "list_orders"],
-      "hidden_fields": ["tax_id", "bank_account"]
+      "tools": [
+        "find_customers",
+        "get_customer",
+        "list_orders",
+        "get_order",
+        "sales_summary",
+        "add_customer_note",
+        "issue_order_credit",
+        "check_action"
+      ],
+      "hidden_fields": ["tax_id", "bank_account"],
+      "max_credit_percent": 10,
+      "sees_call_log": false
     },
     "support": {
       "title": "Support agent",
-      "tools": ["find_customers", "list_orders"],
-      "hidden_fields": ["tax_id", "bank_account", "credit_limit"]
+      "tools": ["find_customers", "get_customer", "list_orders", "get_order", "add_customer_note", "check_action"],
+      "hidden_fields": ["tax_id", "bank_account", "credit_limit"],
+      "max_credit_percent": 0,
+      "sees_call_log": false
     },
     "manager": {
       "title": "Regional manager",
-      "tools": ["find_customers", "list_orders"],
-      "hidden_fields": ["bank_account"]
+      "tools": [
+        "find_customers",
+        "get_customer",
+        "list_orders",
+        "get_order",
+        "sales_summary",
+        "add_customer_note",
+        "issue_order_credit",
+        "check_action"
+      ],
+      "hidden_fields": ["bank_account"],
+      "max_credit_percent": 25,
+      "sees_call_log": false
     },
     "finance": {
       "title": "Finance",
-      "tools": ["find_customers", "list_orders"],
-      "hidden_fields": []
+      "tools": [
+        "find_customers",
+        "get_customer",
+        "list_orders",
+        "get_order",
+        "sales_summary",
+        "add_customer_note",
+        "issue_order_credit",
+        "check_action"
+      ],
+      "hidden_fields": [],
+      "max_credit_percent": 100,
+      "sees_call_log": false
+    },
+    "it": {
+      "title": "IT administrator",
+      "tools": [],
+      "hidden_fields": ["tax_id", "bank_account", "credit_limit"],
+      "max_credit_percent": 0,
+      "sees_call_log": true
     }
   },
   "people": {
-    "ana@brindlecask.example": { "role": "sales", "regions": ["North"] },
-    "ben@brindlecask.example": { "role": "sales", "regions": ["South"] },
-    "sam@brindlecask.example": { "role": "support", "regions": ["North"] },
-    "priya@brindlecask.example": { "role": "support", "regions": ["East"] },
-    "maya@brindlecask.example": { "role": "manager", "regions": ["North", "South"] },
-    "marcus@brindlecask.example": { "role": "manager", "regions": ["West"] },
-    "fiona@brindlecask.example": { "role": "finance", "regions": ["North", "South", "East", "West"] },
-    "felix@brindlecask.example": { "role": "finance", "regions": ["North", "South", "East", "West"] }
+    "ana@brindlecask.example": {
+      "role": "sales",
+      "regions": ["North"]
+    },
+    "ben@brindlecask.example": {
+      "role": "sales",
+      "regions": ["South"]
+    },
+    "sam@brindlecask.example": {
+      "role": "support",
+      "regions": ["North"]
+    },
+    "priya@brindlecask.example": {
+      "role": "support",
+      "regions": ["East"]
+    },
+    "maya@brindlecask.example": {
+      "role": "manager",
+      "regions": ["North", "South"]
+    },
+    "marcus@brindlecask.example": {
+      "role": "manager",
+      "regions": ["West"]
+    },
+    "fiona@brindlecask.example": {
+      "role": "finance",
+      "regions": ["North", "South", "East", "West"]
+    },
+    "felix@brindlecask.example": {
+      "role": "finance",
+      "regions": ["North", "South", "East", "West"]
+    },
+    "olga@brindlecask.example": {
+      "role": "it",
+      "regions": []
+    }
   }
 }

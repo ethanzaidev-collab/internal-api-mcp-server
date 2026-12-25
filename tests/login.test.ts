@@ -103,6 +103,12 @@ test("sign-in without PKCE, or for another server, does not start", async () => 
   expect(await outcome({ resource: "https://other.example/mcp" })).toBe("invalid_target");
 });
 
+test("the console learns who somebody is and cannot get a token for the MCP server", async () => {
+  const { url } = await begin({ client_id: "console", redirect_uri: `${context.stack.consoleUrl}/callback` });
+  const response = await fetch(url, { redirect: "manual" });
+  expect(new URL(response.headers.get("location") as string).searchParams.get("error")).toBe("invalid_target");
+});
+
 test("an address that the client did not register is never redirected to", async () => {
   const { url } = await begin({ redirect_uri: "http://127.0.0.1:9999/steal" });
   const page = await new ScriptedBrowser().open(url);

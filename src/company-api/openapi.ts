@@ -31,7 +31,27 @@ export function openApiDocument(serverUrl: string) {
         operationId: route.operationId,
         summary: route.summary,
         tags: [route.tag],
-        parameters: [...parameters(route.params, "path"), ...parameters(route.query, "query")],
+        parameters: [
+          ...parameters(route.params, "path"),
+          ...parameters(route.query, "query"),
+          ...(route.body
+            ? [
+                {
+                  name: "Idempotency-Key",
+                  in: "header",
+                  required: true,
+                  description: "Repeating a request with the same key returns the first answer and changes nothing",
+                  schema: { type: "string" },
+                },
+              ]
+            : []),
+        ],
+        ...(route.body && {
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: jsonSchema(route.body, "input") } },
+          },
+        }),
         responses: {
           200: {
             description: "OK",
@@ -40,6 +60,10 @@ export function openApiDocument(serverUrl: string) {
           400: { description: "A parameter is not valid" },
           401: { description: "The service credential is missing or wrong" },
           ...(route.params && { 404: { description: "No such object" } }),
+          ...(route.body && {
+            409: { description: "The current state of the record does not allow this" },
+            422: { description: "The Idempotency-Key was used for a different request" },
+          }),
         },
       },
     };

@@ -2,8 +2,18 @@ import { readFileSync, statSync } from "node:fs";
 import * as z from "zod";
 import { REGIONS, type Region } from "../company-api/types.ts";
 
-export const TOOL_NAMES = ["find_customers", "list_orders"] as const;
+export const TOOL_NAMES = [
+  "find_customers",
+  "get_customer",
+  "list_orders",
+  "get_order",
+  "sales_summary",
+  "add_customer_note",
+  "issue_order_credit",
+  "check_action",
+] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+export const WRITE_TOOLS: readonly ToolName[] = ["add_customer_note", "issue_order_credit"];
 
 /** Fields that a role can be kept from seeing. A name that is not in this list is a mistake in the policy file. */
 export const PROTECTED_FIELDS = ["tax_id", "bank_account", "credit_limit"] as const;
@@ -17,14 +27,29 @@ const policySchema = z
         title: z.string(),
         tools: z.array(z.enum(TOOL_NAMES)),
         hidden_fields: z.array(z.enum(PROTECTED_FIELDS)),
+        /** The most that may be credited on one order, all its credits together. */
+        max_credit_percent: z.int().min(0).max(100),
+        sees_call_log: z.boolean(),
       }),
     ),
-    people: z.record(z.string(), z.strictObject({ role: z.string(), regions: z.array(z.enum(REGIONS)).min(1) })),
+    people: z.record(z.string(), z.strictObject({ role: z.string(), regions: z.array(z.enum(REGIONS)) })),
   })
   .superRefine((policy, ctx) => {
-    for (const [person, { role }] of Object.entries(policy.people)) {
-      if (!Object.hasOwn(policy.roles, role)) {
-        ctx.addIssue({ code: "custom", path: ["people", person, "role"], message: `No such role: ${role}` });
+    const problem = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
+    for (const [person, { role, regions }] of Object.entries(policy.people)) {
+      const entry = Object.hasOwn(policy.roles, role) ? policy.roles[role] : undefined;
+      if (!entry) problem(["people", person, "role"], `No such role: ${role}`);
+      // No regions could be taken for "no limit", so it is only accepted where there is nothing to limit.
+      else if (!regions.length && entry.tools.length)
+        problem(["people", person, "regions"], "Name at least one region");
+    }
+    for (const [name, role] of Object.entries(policy.roles)) {
+      const writes = role.tools.some((tool) => WRITE_TOOLS.includes(tool));
+      if (writes !== role.tools.includes("check_action")) {
+        problem(["roles", name, "tools"], "check_action goes together with the tools that change something");
+      }
+      if (role.tools.includes("issue_order_credit") !== role.max_credit_percent > 0) {
+        problem(["roles", name, "max_credit_percent"], "Must be above 0 with issue_order_credit, and 0 without it");
       }
     }
   });
@@ -37,12 +62,14 @@ export interface Access {
   regions: readonly Region[];
   tools: ReadonlySet<ToolName>;
   hidden: ReadonlySet<ProtectedField>;
+  maxCreditPercent: number;
+  seesCallLog: boolean;
 }
 
 export const parsePolicy = (value: unknown): Policy => policySchema.parse(value);
 
 /** Null for a person the policy does not mention: signing in proves who somebody is, not that they may come in. */
-export function accessFor(policy: Policy, person: string): Access | null {
+export function accessFor(policy: Policy, person: string, { readOnly = false } = {}): Access | null {
   const entry = Object.hasOwn(policy.people, person) ? policy.people[person] : undefined;
   const role = entry && policy.roles[entry.role];
   if (!entry || !role) return null;
@@ -50,8 +77,10 @@ export function accessFor(policy: Policy, person: string): Access | null {
     person,
     role: entry.role,
     regions: entry.regions,
-    tools: new Set(role.tools),
+    tools: new Set(role.tools.filter((tool) => !readOnly || !WRITE_TOOLS.includes(tool))),
     hidden: new Set(role.hidden_fields),
+    maxCreditPercent: role.max_credit_percent,
+    seesCallLog: role.sees_call_log,
   };
 }
 

@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { type Dataset, ORDER_STATUSES, REGIONS } from "./types.ts";
+import { type Credit, type Dataset, ORDER_STATUSES, REGIONS, SALES_GROUPS } from "./types.ts";
 
 /**
  * The company's existing API, as its own developers would have written it. It knows nothing about MCP or about the
@@ -7,17 +7,25 @@ import { type Dataset, ORDER_STATUSES, REGIONS } from "./types.ts";
  * the OpenAPI document cannot drift from what is served.
  */
 export interface Route {
-  method: "get";
+  method: "get" | "post";
   path: string;
   operationId: string;
   summary: string;
   tag: string;
   params?: z.ZodObject;
   query?: z.ZodObject;
+  body?: z.ZodObject;
   response: z.ZodType;
-  /** Returns undefined when the object does not exist. */
-  handle(data: Dataset, input: Record<string, unknown>): unknown;
+  /** Returns undefined when the object does not exist. Throws Refusal when a rule of the business says no. */
+  handle(state: CompanyState, input: Record<string, unknown>): unknown;
 }
+
+export interface CompanyState extends Dataset {
+  credits: Credit[];
+}
+
+/** Answered with 409: the request was understood, and the current state of the record does not allow it. */
+export class Refusal extends Error {}
 
 const cents = (what: string) => z.int().describe(`${what}, in US cents`);
 const day = (what: string) => z.iso.date().describe(what);
@@ -89,15 +97,38 @@ const regionFilter = z
   .preprocess((value) => (value === undefined || Array.isArray(value) ? value : [value]), z.array(region).optional())
   .describe("Only these regions; repeat for several");
 
+const credit = z.object({
+  id: z.string(),
+  order_id: z.string(),
+  region,
+  amount_cents: cents("Amount credited"),
+  reason: z.string(),
+  issued_by: z.string(),
+  issued_on: day("Date the credit was issued"),
+});
+const salesReport = z.object({
+  region,
+  rows: z.array(
+    z.object({ key: z.string(), label: z.string(), orders: z.int(), sales_cents: cents("Sales of this group") }),
+  ),
+  orders: z.int(),
+  sales_cents: cents("Sales before credits"),
+  credits_cents: cents("Credits issued on these orders"),
+});
+
 const page = (item: z.ZodType) => z.object({ items: z.array(item), total: z.int().describe("Items on all pages") });
 
-const route = <P extends z.ZodObject, Q extends z.ZodObject>(
-  definition: Omit<Route, "method" | "handle" | "params" | "query"> & {
+const route = <P extends z.ZodObject, Q extends z.ZodObject, B extends z.ZodObject>(
+  definition: Omit<Route, "method" | "handle" | "params" | "query" | "body"> & {
     params?: P;
     query?: Q;
-    handle(data: Dataset, input: z.output<P> & z.output<Q>): unknown;
+    body?: B;
+    handle(state: CompanyState, input: z.output<P> & z.output<Q> & z.output<B>): unknown;
   },
-): Route => ({ method: "get", ...definition }) as Route;
+): Route => ({ method: definition.body ? "post" : "get", ...definition }) as Route;
+
+const today = () => new Date().toISOString().slice(0, 10);
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
 function slice<T>(items: T[], { limit, offset }: { limit: number; offset: number }) {
   return { items: items.slice(offset, offset + limit), total: items.length };
@@ -254,5 +285,122 @@ export const ROUTES: Route[] = [
     params: z.object({ sku: z.string() }),
     response: product,
     handle: (data, input) => data.products.find((p) => p.sku === input.sku),
+  }),
+  route({
+    path: "/customers/{customerId}/notes",
+    operationId: "createCustomerNote",
+    summary: "Add a note to a customer",
+    tag: "customers",
+    params: z.object({ customerId: z.string() }),
+    body: z.object({ text: z.string().min(1).max(1000), author: z.string().min(1) }),
+    response: note,
+    handle: (state, input) => {
+      if (!state.customers.some((c) => c.id === input.customerId)) return undefined;
+      const created = {
+        id: `N-${2001 + state.notes.length}`,
+        customer_id: input.customerId,
+        author: input.author,
+        written_on: today(),
+        text: input.text,
+      };
+      state.notes.push(created);
+      return created;
+    },
+  }),
+  route({
+    path: "/orders/{orderId}/credits",
+    operationId: "listOrderCredits",
+    summary: "List the credits on an order",
+    tag: "orders",
+    params: z.object({ orderId: z.string() }),
+    response: z.object({ items: z.array(credit), total: z.int() }),
+    handle: (state, input) => {
+      if (!state.orders.some((o) => o.id === input.orderId)) return undefined;
+      const items = state.credits.filter((c) => c.order_id === input.orderId);
+      return { items, total: items.length };
+    },
+  }),
+  route({
+    path: "/orders/{orderId}/credits",
+    operationId: "createOrderCredit",
+    summary: "Issue a credit on an order",
+    tag: "orders",
+    params: z.object({ orderId: z.string() }),
+    body: z.object({
+      amount_cents: z.int().min(1).describe("Amount to credit, in US cents"),
+      reason: z.string().min(1).max(200),
+      issued_by: z.string().min(1),
+      if_credited_cents: z
+        .int()
+        .min(0)
+        .optional()
+        .describe("Refuse unless exactly this much was credited on the order before"),
+    }),
+    response: credit,
+    handle: (state, input) => {
+      const target = state.orders.find((o) => o.id === input.orderId);
+      if (!target) return undefined;
+      const before = sum(state.credits.filter((c) => c.order_id === target.id).map((c) => c.amount_cents));
+      if (target.status === "cancelled") throw new Refusal("The order is cancelled");
+      if (input.if_credited_cents !== undefined && input.if_credited_cents !== before) {
+        throw new Refusal("Another credit was issued on this order in the meantime");
+      }
+      if (before + input.amount_cents > target.total_cents) {
+        throw new Refusal("The credits would exceed the order total");
+      }
+      const created: Credit = {
+        id: `CR-${7001 + state.credits.length}`,
+        order_id: target.id,
+        region: target.region,
+        amount_cents: input.amount_cents,
+        reason: input.reason,
+        issued_by: input.issued_by,
+        issued_on: today(),
+      };
+      state.credits.push(created);
+      return created;
+    },
+  }),
+  route({
+    path: "/reports/sales",
+    operationId: "getSalesReport",
+    summary: "Sales of one region over a period, without cancelled orders",
+    tag: "reports",
+    query: z.object({
+      region,
+      from: z.iso.date().describe("First order date to include"),
+      to: z.iso.date().describe("Last order date to include"),
+      group_by: z.enum(SALES_GROUPS).default("total"),
+    }),
+    response: salesReport,
+    handle: (state, { region, from, to, group_by }) => {
+      const orders = state.orders.filter(
+        (o) => o.region === region && o.status !== "cancelled" && o.placed_on >= from && o.placed_on <= to,
+      );
+      const category = new Map(state.products.map((p) => [p.sku, p.category]));
+      const rows = new Map<string, { key: string; label: string; orders: number; sales_cents: number }>();
+      const add = (key: string, label: string, sales_cents: number) => {
+        const row = rows.get(key) ?? { key, label, orders: 0, sales_cents: 0 };
+        rows.set(key, { ...row, orders: row.orders + 1, sales_cents: row.sales_cents + sales_cents });
+      };
+      for (const o of orders) {
+        if (group_by === "month") add(o.placed_on.slice(0, 7), o.placed_on.slice(0, 7), o.total_cents);
+        else if (group_by === "customer") add(o.customer_id, o.customer_name, o.total_cents);
+        else if (group_by === "total") add("total", "All orders", o.total_cents);
+        else {
+          for (const name of new Set(o.lines.map((l) => category.get(l.sku) as string))) {
+            add(name, name, sum(o.lines.filter((l) => category.get(l.sku) === name).map((l) => l.line_total_cents)));
+          }
+        }
+      }
+      const ids = new Set(orders.map((o) => o.id));
+      return {
+        region,
+        rows: [...rows.values()].sort((a, b) => (a.key < b.key ? -1 : 1)),
+        orders: orders.length,
+        sales_cents: sum(orders.map((o) => o.total_cents)),
+        credits_cents: sum(state.credits.filter((c) => ids.has(c.order_id)).map((c) => c.amount_cents)),
+      };
+    },
   }),
 ];

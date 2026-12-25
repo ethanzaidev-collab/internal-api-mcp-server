@@ -8,7 +8,16 @@ const context = useStack();
  * What a model is told about each tool. A changed name, description or schema changes how models behave, so it has
  * to be a decision: update the digest on purpose, in the commit that explains why.
  */
-const PINNED: Record<string, string> = { find_customers: "cb37baaaac490ad7", list_orders: "cc03f63266be9103" };
+const PINNED: Record<string, string> = {
+  find_customers: "caafcfd24fc030da",
+  get_customer: "bf00eb66c9d43af1",
+  list_orders: "f69c074b84a0e495",
+  get_order: "e05fdf7cf03da5f6",
+  sales_summary: "01ac156e5a1f9c45",
+  add_customer_note: "993a0323a218151e",
+  issue_order_credit: "63405fc2a2996165",
+  check_action: "67cc8f7ee72e5a29",
+};
 
 test("the tool definitions are the reviewed ones", async () => {
   const { tools } = await (await context.signIn(FIONA)).client.listTools();
@@ -23,7 +32,7 @@ test("every argument is described, and unknown ones are refused", async () => {
   const { tools } = await (await context.signIn(FIONA)).client.listTools();
   for (const tool of tools) {
     expect(tool.inputSchema.additionalProperties).toBe(false);
-    expect(tool.annotations).toMatchObject({ readOnlyHint: true });
+    expect(tool.annotations?.readOnlyHint).toBe(!["add_customer_note", "issue_order_credit"].includes(tool.name));
     for (const [name, property] of Object.entries(tool.inputSchema.properties ?? {})) {
       const { description, enum: values } = property as { description?: string; enum?: string[] };
       expect(description ?? values, `${tool.name}.${name}`).toBeTruthy();

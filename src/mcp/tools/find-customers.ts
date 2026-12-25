@@ -1,8 +1,7 @@
 import * as z from "zod";
 import { type Customer, REGIONS } from "../../company-api/types.ts";
-import { ToolError } from "../errors.ts";
 import type { Access } from "../policy.ts";
-import { assertVisible, defineTool, dollars, PAGE_SIZE, pageInfo, resolveQuery, UNTRUSTED } from "./tool.ts";
+import { assertVisible, dollars, PAGE_SIZE, pageInfo, readTool, regionsFor, resolveQuery, UNTRUSTED } from "./tool.ts";
 
 const customer = z.object({
   customer_id: z.string(),
@@ -29,11 +28,11 @@ const present = (c: Customer, { hidden }: Access): z.input<typeof customer> => (
   ...(!hidden.has("credit_limit") && { credit_limit_usd: dollars(c.credit_limit_cents) }),
 });
 
-export const findCustomers = defineTool({
+export const findCustomers = readTool({
   name: "find_customers",
   title: "Find customers",
   description:
-    "Look up customers by company name, contact person, email or customer id. Use it first whenever a question names a customer, because the other tools need the customer_id. Without a search text it lists all customers the signed-in person can see, by name. It does not return orders: use list_orders for those.",
+    "Look up customers by company name, contact person, email or customer id. Use it first whenever a question names a customer, because the other tools need the customer_id. Without a search text it lists all customers the signed-in person can see, by name. It does not return notes, balances or orders: use get_customer or list_orders for those.",
   input: z.strictObject({
     search: z
       .string()
@@ -58,17 +57,13 @@ export const findCustomers = defineTool({
     notice: z.string().optional(),
     about_the_text: z.string(),
   }),
-  readOnly: true,
   async run(input, context) {
     const { access, api } = context;
     const { query, offset } = resolveQuery("find_customers", input, context);
-    if (query.region && !access.regions.includes(query.region)) {
-      throw new ToolError(`You can see customers in ${access.regions.join(", ")} only, not in ${query.region}.`);
-    }
     const page = await api.listCustomers({
       q: query.search,
       status: query.status,
-      region: query.region ? [query.region] : access.regions,
+      region: regionsFor(query.region, access),
       limit: PAGE_SIZE,
       offset,
     });
