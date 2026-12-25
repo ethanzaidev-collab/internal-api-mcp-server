@@ -2,6 +2,8 @@ import { type IncomingMessage, type RequestListener, request, type ServerRespons
 
 const MAX_BODY = 1_000_000;
 const CONNECT_TIMEOUT_MS = 1_000;
+/** They describe one connection, not the request. The body is sent on in one piece, whatever way it came in. */
+const HOP_BY_HOP = ["connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection"];
 
 async function readBody(req: IncomingMessage): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
@@ -25,6 +27,7 @@ export function createProxy(targets: string[]): RequestListener {
   const forward = (target: string, req: IncomingMessage, body: Buffer, res: ServerResponse) =>
     new Promise<boolean>((resolve) => {
       const { hostname, port } = new URL(target);
+      const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !HOP_BY_HOP.includes(name)));
       let connected = false;
       const upstream = request(
         // The path is passed on as it is. Resolving it against the target would let "//other.host/" pick the target.
@@ -33,7 +36,7 @@ export function createProxy(targets: string[]): RequestListener {
           port,
           path: req.url,
           method: req.method,
-          headers: { ...req.headers, "content-length": body.length },
+          headers: { ...headers, "content-length": body.length },
           // A connection of its own for every request. A kept one can turn out to be dead only after the request
           // was written to it, and then nobody can say whether it arrived.
           agent: false,

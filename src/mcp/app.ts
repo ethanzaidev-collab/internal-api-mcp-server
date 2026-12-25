@@ -6,7 +6,7 @@ import {
 } from "@modelcontextprotocol/express";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { type AuthInfo, createMcpHandler, type OAuthMetadata } from "@modelcontextprotocol/server";
-import type { Express, RequestHandler } from "express";
+import type { ErrorRequestHandler, Express, RequestHandler } from "express";
 import { createRemoteJWKSet } from "jose";
 import { READ_SCOPE, WRITE_SCOPE } from "../shared/scopes.ts";
 import { summarizeArguments } from "../store/call-log.ts";
@@ -73,8 +73,9 @@ export function createMcpApp(options: McpAppOptions): Express {
     for (const message of [req.body].flat()) {
       const { name, arguments: input, _meta: meta } = message?.params ?? {};
       if (message?.method !== "tools/call" || access.tools.has(name as ToolName)) continue;
-      const tool = String(name).slice(0, 60);
-      const client = String(meta?.["io.modelcontextprotocol/clientInfo"]?.name ?? "not stated");
+      const tool = typeof name === "string" ? name : "not a name";
+      const stated = meta?.["io.modelcontextprotocol/clientInfo"]?.name;
+      const client = typeof stated === "string" ? stated : "not stated";
       const { person, role } = access;
       const call = { person, role, tool, arguments: summarizeArguments(input), client };
       await services.log.refused(call, "role", `the role ${access.role} does not have this tool`);
@@ -109,5 +110,13 @@ export function createMcpApp(options: McpAppOptions): Express {
     recordForbiddenCalls,
     (req, res) => void node(req, res, req.body),
   );
+  // Express would answer with the stack trace, which names files and versions.
+  app.use(((err, _req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (status === 500) console.error("mcp:", err);
+    const message = status === 500 ? "The server could not handle this request" : "The request body cannot be read";
+    res.status(status).json({ jsonrpc: "2.0", id: null, error: { code: status === 500 ? -32603 : -32700, message } });
+  }) satisfies ErrorRequestHandler);
   return app;
 }

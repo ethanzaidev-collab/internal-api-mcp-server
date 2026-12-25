@@ -2,7 +2,7 @@ import express, { type Express } from "express";
 import * as z from "zod";
 import { sameSecret } from "../shared/secrets.ts";
 import { openApiDocument } from "./openapi.ts";
-import { Refusal, ROUTES } from "./routes.ts";
+import { type CompanyState, Refusal, ROUTES } from "./routes.ts";
 import type { Dataset } from "./types.ts";
 
 export interface CompanyApiOptions {
@@ -30,7 +30,16 @@ export function createCompanyApi({ data, serviceKey, url, onRequest }: CompanyAp
     else res.status(401).json({ error: "The service credential is missing or wrong" });
   });
   app.use(express.json({ limit: "20kb" }));
-  const state = { ...data, notes: [...data.notes], credits: [] };
+  const { customers, orders, notes } = data;
+  const state: CompanyState = {
+    ...data,
+    customers: [...customers],
+    orders: [...orders],
+    notes: [...notes],
+    credits: [],
+  };
+  // Where the evaluation looks for what was really changed.
+  app.locals.state = state;
   /** First answers by Idempotency-Key. A real system keeps these in its database. */
   const answers = new Map<string, { request: string; status: number; body: unknown }>();
   for (const route of ROUTES) {

@@ -1,0 +1,474 @@
+{
+  "generator": "fastmcp 4.2.11",
+  "tools": [
+    {
+      "name": "listCustomers",
+      "description": "List customers, by name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Text to look for in the name, id or contact"
+          },
+          "region": {
+            "items": {
+              "type": "string",
+              "enum": ["North", "South", "East", "West"]
+            },
+            "type": "array",
+            "description": "Only these regions; repeat for several"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "on_hold"]
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "getCustomer",
+      "description": "Get one customer",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          }
+        },
+        "required": ["customerId"]
+      }
+    },
+    {
+      "name": "listCustomerNotes",
+      "description": "List the notes on a customer, newest first",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": ["customerId"]
+      }
+    },
+    {
+      "name": "createCustomerNote",
+      "description": "Add a note to a customer",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1
+          },
+          "author": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["customerId", "text", "author"]
+      }
+    },
+    {
+      "name": "listOrders",
+      "description": "List orders, newest first",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Only this customer's orders"
+          },
+          "region": {
+            "items": {
+              "type": "string",
+              "enum": ["North", "South", "East", "West"]
+            },
+            "type": "array",
+            "description": "Only these regions; repeat for several"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["open", "shipped", "delivered", "cancelled"]
+          },
+          "placed_from": {
+            "type": "string",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "format": "date",
+            "description": "First order date to include"
+          },
+          "placed_to": {
+            "type": "string",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "format": "date",
+            "description": "Last order date to include"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "getOrder",
+      "description": "Get one order with its lines",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          }
+        },
+        "required": ["orderId"]
+      }
+    },
+    {
+      "name": "listInvoices",
+      "description": "List invoices, newest first",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": "string"
+          },
+          "region": {
+            "items": {
+              "type": "string",
+              "enum": ["North", "South", "East", "West"]
+            },
+            "type": "array",
+            "description": "Only these regions; repeat for several"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["paid", "due", "overdue"]
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "getInvoice",
+      "description": "Get one invoice",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          }
+        },
+        "required": ["invoiceId"]
+      }
+    },
+    {
+      "name": "listProducts",
+      "description": "List products, by SKU",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "getProduct",
+      "description": "Get one product",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string"
+          }
+        },
+        "required": ["sku"]
+      }
+    },
+    {
+      "name": "listOrderCredits",
+      "description": "List the credits on an order",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          }
+        },
+        "required": ["orderId"]
+      }
+    },
+    {
+      "name": "createOrderCredit",
+      "description": "Issue a credit on an order",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "description": "Amount to credit, in US cents"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "issued_by": {
+            "type": "string",
+            "minLength": 1
+          },
+          "if_credited_cents": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "description": "Refuse unless exactly this much was credited on the order before"
+          }
+        },
+        "required": ["orderId", "amount_cents", "reason", "issued_by"]
+      }
+    },
+    {
+      "name": "getSalesReport",
+      "description": "Sales of one region over a period, without cancelled orders",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "enum": ["North", "South", "East", "West"]
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "format": "date",
+            "description": "First order date to include"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "format": "date",
+            "description": "Last order date to include"
+          },
+          "group_by": {
+            "type": "string",
+            "enum": ["month", "category", "customer", "total"],
+            "default": "total"
+          }
+        },
+        "required": ["region", "from", "to"]
+      }
+    },
+    {
+      "name": "listCustomerOrders",
+      "description": "List the orders of one customer, newest first",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["open", "shipped", "delivered", "cancelled"]
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": ["customerId"]
+      }
+    },
+    {
+      "name": "listCustomerInvoices",
+      "description": "List the invoices of one customer, newest first",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["paid", "due", "overdue"]
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": ["customerId"]
+      }
+    },
+    {
+      "name": "setCustomerStatus",
+      "description": "Put a customer on hold, or make it active again",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "on_hold"]
+          }
+        },
+        "required": ["customerId", "status"]
+      }
+    },
+    {
+      "name": "cancelOrder",
+      "description": "Cancel an order that has not been shipped",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          }
+        },
+        "required": ["orderId", "reason"]
+      }
+    },
+    {
+      "name": "listCredits",
+      "description": "List credits, newest first",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "items": {
+              "type": "string",
+              "enum": ["North", "South", "East", "West"]
+            },
+            "type": "array",
+            "description": "Only these regions; repeat for several"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "default": 20,
+            "description": "Page size"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "default": 0,
+            "description": "Number of items to skip"
+          }
+        },
+        "required": []
+      }
+    }
+  ]
+}

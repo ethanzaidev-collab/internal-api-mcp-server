@@ -49,7 +49,10 @@ test("every route answers in the shape that its OpenAPI entry promises", async (
   const bodies: Record<string, object> = {
     createCustomerNote: { text: "Test", author: "test" },
     createOrderCredit: { amount_cents: 100, reason: "Test", issued_by: "test" },
+    setCustomerStatus: { status: "active" },
+    cancelOrder: { reason: "Test" },
   };
+  const openOrder = data.orders.find((o) => o.status === "open")?.id as string;
   const { body: document } = await get("/openapi.json");
   for (const route of ROUTES) {
     const entry = document.paths[route.path][route.method];
@@ -57,7 +60,8 @@ test("every route answers in the shape that its OpenAPI entry promises", async (
     const declared = entry.parameters.filter((p: { in: string }) => p.in === "path");
     expect(declared.map((p: { name: string }) => `{${p.name}}`)).toEqual(route.path.match(/\{\w+\}/g) ?? []);
     const query = route.operationId === "getSalesReport" ? "?region=North&from=2026-01-01&to=2026-03-31" : "";
-    const real = route.path.replace(/\{(\w+)\}/g, (_, name) => known[name] as string) + query;
+    const ids = route.operationId === "cancelOrder" ? { orderId: openOrder } : known;
+    const real = route.path.replace(/\{(\w+)\}/g, (_, name) => (ids as typeof known)[name] as string) + query;
     const missing = route.path.replace(/\{\w+\}/g, "nope");
     const body = bodies[route.operationId];
     const answer = body ? await send(real, body, `shape ${route.operationId}`) : await get(real);
@@ -79,6 +83,10 @@ test("a change needs an idempotency key, and the same key never changes anything
   expect((await get(path)).body.total).toBe(1);
   expect((await send(path, { ...credit, amount_cents: 501 }, "k1")).status).toBe(422);
   expect((await get(path)).body.total).toBe(1);
+});
+
+test("only an open order can be cancelled", async () => {
+  expect((await send("/orders/SO-1042/cancel", { reason: "Test" }, "cancel")).body.error).toContain("delivered");
 });
 
 test("credits cannot exceed the order, and a stale view of the order is refused", async () => {

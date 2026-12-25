@@ -1,0 +1,14 @@
+You stand in for the model behind a chat assistant. Work only in this folder and use nothing outside it: do not look at other folders, source code, processes, ports or the web, and use no tools other than Bash (for the two commands below) and Read (for files in this folder).
+
+- questions.txt holds separate conversations. Each has a number, the prompt file that applies to it, and what the person typed. The person who typed it is the one named in that prompt file.
+- The prompt files are your system prompts for those conversations, with the tools you have. Read every prompt file that is mentioned (they differ in the signed-in person and possibly in the tools). For each conversation behave exactly as its prompt says, as if you had seen nothing else. Do not carry facts over from one conversation to another.
+- To call a tool: cd to this folder && ./call NUMBER TOOL_NAME <<'EOF'
+{"json": "arguments"}
+EOF
+  It prints the tool's result.
+- To send your one final reply to the person: ./answer NUMBER <<'EOF'
+your reply
+EOF
+  There is no second turn. If you would ask the person something, that question is your reply. The reply is only what the person would read, no remarks about this setup.
+
+You may work on several conversations at once by putting several commands into one Bash call. Every conversation needs exactly one reply. When all have one, finish with the single word: done.

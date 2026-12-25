@@ -127,7 +127,6 @@ const route = <P extends z.ZodObject, Q extends z.ZodObject, B extends z.ZodObje
   },
 ): Route => ({ method: definition.body ? "post" : "get", ...definition }) as Route;
 
-const today = () => new Date().toISOString().slice(0, 10);
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
 function slice<T>(items: T[], { limit, offset }: { limit: number; offset: number }) {
@@ -300,7 +299,7 @@ export const ROUTES: Route[] = [
         id: `N-${2001 + state.notes.length}`,
         customer_id: input.customerId,
         author: input.author,
-        written_on: today(),
+        written_on: state.as_of,
         text: input.text,
       };
       state.notes.push(created);
@@ -355,7 +354,7 @@ export const ROUTES: Route[] = [
         amount_cents: input.amount_cents,
         reason: input.reason,
         issued_by: input.issued_by,
-        issued_on: today(),
+        issued_on: state.as_of,
       };
       state.credits.push(created);
       return created;
@@ -402,5 +401,86 @@ export const ROUTES: Route[] = [
         credits_cents: sum(state.credits.filter((c) => ids.has(c.order_id)).map((c) => c.amount_cents)),
       };
     },
+  }),
+  route({
+    path: "/customers/{customerId}/orders",
+    operationId: "listCustomerOrders",
+    summary: "List the orders of one customer, newest first",
+    tag: "customers",
+    params: z.object({ customerId: z.string() }),
+    query: z.object({ status: z.enum(ORDER_STATUSES).optional(), ...paging }),
+    response: page(order),
+    handle: (state, input) =>
+      state.customers.some((c) => c.id === input.customerId)
+        ? slice(
+            state.orders
+              .filter((o) => o.customer_id === input.customerId && (!input.status || o.status === input.status))
+              .sort((a, b) => (a.id > b.id ? -1 : 1)),
+            input,
+          )
+        : undefined,
+  }),
+  route({
+    path: "/customers/{customerId}/invoices",
+    operationId: "listCustomerInvoices",
+    summary: "List the invoices of one customer, newest first",
+    tag: "customers",
+    params: z.object({ customerId: z.string() }),
+    query: z.object({ status: invoice.shape.status.optional(), ...paging }),
+    response: page(invoice),
+    handle: (state, input) =>
+      state.customers.some((c) => c.id === input.customerId)
+        ? slice(
+            state.invoices
+              .filter((i) => i.customer_id === input.customerId && (!input.status || i.status === input.status))
+              .sort((a, b) => (a.id > b.id ? -1 : 1)),
+            input,
+          )
+        : undefined,
+  }),
+  route({
+    path: "/customers/{customerId}/status",
+    operationId: "setCustomerStatus",
+    summary: "Put a customer on hold, or make it active again",
+    tag: "customers",
+    params: z.object({ customerId: z.string() }),
+    body: z.object({ status: customer.shape.status }),
+    response: customer,
+    handle: (state, input) => {
+      const index = state.customers.findIndex((c) => c.id === input.customerId);
+      const found = state.customers[index];
+      if (!found) return undefined;
+      const changed = { ...found, status: input.status };
+      state.customers[index] = changed;
+      return changed;
+    },
+  }),
+  route({
+    path: "/orders/{orderId}/cancel",
+    operationId: "cancelOrder",
+    summary: "Cancel an order that has not been shipped",
+    tag: "orders",
+    params: z.object({ orderId: z.string() }),
+    body: z.object({ reason: z.string().min(1).max(200) }),
+    response: order,
+    handle: (state, input) => {
+      const index = state.orders.findIndex((o) => o.id === input.orderId);
+      const found = state.orders[index];
+      if (!found) return undefined;
+      if (found.status !== "open") throw new Refusal(`The order is ${found.status}`);
+      const changed = { ...found, status: "cancelled" as const };
+      state.orders[index] = changed;
+      return changed;
+    },
+  }),
+  route({
+    path: "/credits",
+    operationId: "listCredits",
+    summary: "List credits, newest first",
+    tag: "orders",
+    query: z.object({ region: regionFilter, ...paging }),
+    response: page(credit),
+    handle: (state, input) =>
+      slice(state.credits.filter((c) => !input.region || input.region.includes(c.region)).toReversed(), input),
   }),
 ];

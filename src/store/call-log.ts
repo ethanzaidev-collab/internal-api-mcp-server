@@ -1,3 +1,4 @@
+import { oneLine } from "../shared/text.ts";
 import type { Database } from "./database.ts";
 
 /** Where a call was stopped. The order is the order of the checks. */
@@ -56,7 +57,7 @@ export function summarizeArguments(input: unknown): Record<string, unknown> {
       // Even a known argument can hold anything until it has been validated.
       const plain = (typeof value === "string" && /^[\w.-]{1,24}$/.test(value)) || typeof value === "number";
       if (KEPT.has(name) && plain) return [name, value];
-      return [name.slice(0, 40), typeof value === "string" ? `${value.length} characters` : typeof value];
+      return [oneLine(name, 40), typeof value === "string" ? `${value.length} characters` : typeof value];
     }),
   );
 }
@@ -70,12 +71,22 @@ export class CallLog {
     this.#instance = instance;
   }
 
-  /** Written before anything is done, so that even a call that never finishes leaves a trace. */
+  /**
+   * Written before anything is done, so that even a call that never finishes leaves a trace. The names of tool and
+   * client come from outside. A character that the database refuses must not be a way to stay out of the log.
+   */
   async begin(call: CallStart): Promise<number> {
     const [row] = await this.#db.query<{ id: number }>(
       `INSERT INTO calls (person, role, tool, arguments, client, instance)
        VALUES ($1, $2, $3, $4::jsonb, $5, $6) RETURNING id`,
-      [call.person, call.role, call.tool, JSON.stringify(call.arguments), call.client.slice(0, 80), this.#instance],
+      [
+        call.person,
+        call.role,
+        oneLine(call.tool, 60),
+        JSON.stringify(call.arguments),
+        oneLine(call.client, 80),
+        this.#instance,
+      ],
     );
     return (row as { id: number }).id;
   }

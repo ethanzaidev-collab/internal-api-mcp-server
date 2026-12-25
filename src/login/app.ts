@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import express, { type Express, type Response } from "express";
 import type { JWK } from "jose";
 import Provider, { errors, type Interaction } from "oidc-provider";
-import { READ_SCOPE, WRITE_SCOPE } from "../shared/scopes.ts";
+import { READ_SCOPE, SCOPE_LABELS, WRITE_SCOPE } from "../shared/scopes.ts";
 import { sameSecret } from "../shared/secrets.ts";
 import { consentPage, problemPage, signInPage } from "./pages.ts";
 
@@ -154,6 +154,21 @@ export function createLoginService(options: LoginOptions): Express {
     if (options.internalHosts?.includes(String(req.headers.host))) req.headers.host = host;
     if (req.headers.host === host) next();
     else res.status(403).json({ error: "Unknown host" });
+  });
+
+  // A client may leave the scope out, or ask for one that does not exist here. OAuth then wants a default, and without
+  // one oidc-provider turns the person away right after they signed in. The default is the smallest scope.
+  app.get("/auth", (req, _res, next) => {
+    const url = new URL(req.originalUrl, issuer);
+    const asked = (url.searchParams.get("scope") ?? "").split(" ");
+    if (
+      url.searchParams.get("client_id") !== CONSOLE_CLIENT &&
+      !asked.some((scope) => Object.hasOwn(SCOPE_LABELS, scope))
+    ) {
+      url.searchParams.set("scope", [...asked, READ_SCOPE].join(" ").trim());
+      req.url = url.pathname + url.search;
+    }
+    next();
   });
 
   app.get("/interaction/:uid", async (req, res) => {

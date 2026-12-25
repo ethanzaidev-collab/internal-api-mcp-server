@@ -78,6 +78,17 @@ test("a scope that the person unticked is not in the token", async () => {
   expect(claims((await redeem(answer.get("code"))).access_token).scope).toBe("orders.read");
 });
 
+test.each([undefined, "", "toString", "openid nothing.here"])(
+  "a client that asks for no scope that exists (%s) may read, and nothing more",
+  async (scope) => {
+    const { url, redeem } = await begin({ scope });
+    const answer = await signInAt(url, { person: ANA, password: password() });
+    const { access_token } = await redeem(answer.get("code"));
+    expect(claims(access_token).scope.split(" ")).not.toContain("orders.write");
+    expect(claims(access_token).scope.split(" ")).toContain("orders.read");
+  },
+);
+
 test("a client that registered for reading can ask to write later", async () => {
   const { url } = await begin({}, { scope: "orders.read" });
   const page = await new ScriptedBrowser().open(url);

@@ -46,6 +46,8 @@ export class Approvals {
 
   /** Finishes approved actions that were left half-way. Called every few seconds by every instance. */
   async resumeLost(): Promise<number> {
+    // Read-only is for the moment when nothing may change any more. What was approved before waits until it is over.
+    if (this.#options.readOnly) return 0;
     const lost = await this.#options.ledger.takeLost();
     await Promise.all(lost.map((action) => this.#carryOut(action)));
     return lost.length;
