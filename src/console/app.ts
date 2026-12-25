@@ -122,11 +122,23 @@ export function createConsole(options: ConsoleOptions): Express {
     "/calls",
     forViewer(true, async (viewer, req, res) => {
       const text = (name: string) => (typeof req.query[name] === "string" ? (req.query[name] as string) : undefined);
-      const filter = { outcome: text("outcome"), person: text("person") };
+      const kind = text("kind") === "admin" ? "admin" : undefined;
+      const filter = { outcome: text("outcome"), person: text("person"), kind };
       const before = Number(text("before"));
       const last = Number.isSafeInteger(before) && before > 0 && before < 2 ** 31 ? before : undefined;
       const calls = await log.list({ ...filter, before: last }, PAGE + 1);
       res.send(callsPage(viewer, calls.slice(0, PAGE), filter, calls.length > PAGE));
+    }),
+  );
+
+  // The whole log from one record on, for copying into another system. The last line says where to go on.
+  app.get(
+    "/audit.jsonl",
+    forViewer(true, async (viewer, req, res) => {
+      const after = Number(req.query.after);
+      const { lines, last } = await log.export(Number.isSafeInteger(after) && after > 0 ? after : 0);
+      await log.admin({ person: viewer.person, role: "console" }, "log exported", { after: after || 0, through: last });
+      res.type("application/x-ndjson").send(`${[...lines, JSON.stringify({ record: "end", last })].join("\n")}\n`);
     }),
   );
 

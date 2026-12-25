@@ -13,6 +13,7 @@ import { createProxy } from "./proxy/app.ts";
 import { configFile, readPeople } from "./shared/config-files.ts";
 import { listen } from "./shared/listen.ts";
 import { Signer } from "./shared/signer.ts";
+import { createTracer, NO_TRACING } from "./shared/tracing.ts";
 import { CallLog } from "./store/call-log.ts";
 import { openDatabase } from "./store/database.ts";
 
@@ -24,7 +25,16 @@ function env(name: string): string {
 }
 const optional = (name: string) => process.env[name] || undefined;
 const policy = () => policyFromFile(optional("POLICY_FILE") ?? configFile("policy.json"));
-const companyApi = () => createCompanyApiClient(env("COMPANY_API_URL"), env("COMPANY_API_KEY"));
+const endpoint = optional("OTEL_EXPORTER_OTLP_ENDPOINT");
+const instanceName = optional("INSTANCE") ?? process.argv[2] ?? "mcp";
+const tracer = endpoint
+  ? createTracer({
+      endpoint,
+      service: optional("OTEL_SERVICE_NAME") ?? "internal-api-mcp-server",
+      instance: instanceName,
+    })
+  : NO_TRACING;
+const companyApi = () => createCompanyApiClient(env("COMPANY_API_URL"), env("COMPANY_API_KEY"), { tracer });
 const readOnly = process.env.READ_ONLY === "true";
 
 function wholeNumber(name: string, fallback: number): number {
@@ -65,8 +75,12 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
     const db = await patiently("the database", () => openDatabase(env("DATABASE_URL")));
     const instance = await patiently("the login service", () =>
       createInstance({
-        instance: optional("INSTANCE") ?? "mcp",
+        instance: instanceName,
         db,
+        auditKey: env("AUDIT_KEY"),
+        // One line of JSON per record on standard output, for whatever collects the container's logs.
+        auditSink: process.env.AUDIT_STDOUT === "true" ? (line) => console.log(line) : undefined,
+        tracer,
         api: companyApi(),
         policy: policy(),
         signer: new Signer(env("SIGNING_KEY")),
@@ -98,7 +112,7 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
       policy: rules,
       ledger,
       approvals: new Approvals({ ledger, api: companyApi(), policy: rules, readOnly }),
-      log: new CallLog(db, "console"),
+      log: new CallLog(db, "console", env("AUDIT_KEY")),
     });
   },
 
@@ -112,5 +126,12 @@ const server = await listen(wholeNumber("PORT", 8270), optional("HOST"));
 server.serve(await build());
 console.log(`${name} is ready on port ${server.port}`);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => void server.close().then(() => process.exit(0)));
+  process.once(
+    signal,
+    () =>
+      void server
+        .close()
+        .then(() => tracer.flush())
+        .then(() => process.exit(0)),
+  );
 }

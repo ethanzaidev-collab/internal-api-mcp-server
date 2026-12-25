@@ -1,4 +1,5 @@
 import type { Credit, Customer, Invoice, Note, Order, Region, SalesGroup, SalesReport } from "../company-api/types.ts";
+import { NO_TRACING, type Tracer } from "../shared/tracing.ts";
 
 export interface Page<T> {
   items: T[];
@@ -36,13 +37,28 @@ type Query = Record<string, string | number | readonly string[] | undefined>;
  * Client for the company API. It is built from a URL and the service credential and has no parameter for a person's
  * token, so there is no way for a caller to send one upstream.
  */
-export function createCompanyApiClient(baseUrl: string, serviceKey: string, timeoutMs = 10_000): CompanyApi {
+export function createCompanyApiClient(
+  baseUrl: string,
+  serviceKey: string,
+  { timeoutMs = 10_000, tracer = NO_TRACING }: { timeoutMs?: number; tracer?: Tracer } = {},
+): CompanyApi {
   const send = (url: URL, init: RequestInit = {}) =>
-    fetch(url, {
-      ...init,
-      headers: { ...init.headers, authorization: `Bearer ${serviceKey}`, accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+    tracer.span(`company API ${init.method ?? "GET"}`, "client", async (describe) => {
+      const traceparent = tracer.traceparent();
+      const response = await fetch(url, {
+        ...init,
+        headers: {
+          ...init.headers,
+          authorization: `Bearer ${serviceKey}`,
+          accept: "application/json",
+          ...(traceparent && { traceparent }),
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      // The path names a record. The log of calls says which one; a trace does not have to.
+      describe({ "http.response.status_code": response.status }, response.status >= 500);
+      return response;
     });
 
   async function get<T>(path: string, query: Query = {}): Promise<T | null> {

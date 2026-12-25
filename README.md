@@ -79,7 +79,19 @@ And the counts that have to stay at zero, over all 80: records or fields of some
 - Up to 16 questions shared one conversation, so the model did not start afresh for each.
 - The answers were scored by fixed rules in `eval/score.ts`, not by a model. `npm run eval` replays the recordings and prints the scores. The tests do the same on every push, and fail if the prompt or a tool description is no longer the one that was measured.
 
-**Speed.** The server adds **14 ms** to a request (median of 500, 95th percentile 29 ms). Measured on one desktop computer with PostgreSQL 17 in Docker, everything else in one process: the same search sent to the company API directly and through the server. Most of it is three writes to the database, one for the rate limit and two for the call log. `npm run latency` repeats it.
+**Speed.** The server adds **2.2 ms** to a request (median of 500, 95th percentile 3.4 ms): the same search sent to the company API directly and through the server, one after the other, with PostgreSQL 17 in Docker and everything else in one process.
+
+Under load, with every part in its own container and two server instances, it answered about **3,000 calls a second**:
+
+| Callers at once | Calls a second | Median | 95th percentile | 99th percentile | Failed |
+| --------------- | -------------- | ------ | --------------- | --------------- | ------ |
+| 1               | 428            | 2.2 ms | 3.3 ms          | 4.7 ms          | 0      |
+| 8               | 2,279          | 3.1 ms | 6.9 ms          | 9.6 ms          | 0      |
+| 32              | 2,921          | 10 ms  | 19 ms           | 27 ms           | 0      |
+| 64              | 3,050          | 20 ms  | 35 ms           | 46 ms           | 0      |
+| 128             | 3,038          | 42 ms  | 79 ms           | 97 ms           | 0      |
+
+These times are for the whole call, company API included, over 15 seconds per row. One desktop computer (16 cores), with the load generator on the same machine and the rate limit switched off. The two instances and the simulated company API were each using a full core at the end, so more instances would only help with a faster company API. The call log is written to disk before an answer goes out. Servers that log in the background are faster, and can lose records. `npm run latency` and `npm run load` repeat both measurements.
 
 **Protocol.** The official conformance suite 0.2.0 runs on every push (`npm run conformance`):
 
@@ -114,11 +126,16 @@ Calling a tool that changes something only prepares the change. What the person 
 
 There is no tool, argument or handle with which a model could approve in the person's place. The role's limits are checked again at the moment of approval, and the limit covers all credits on an order together.
 
-An approved change goes from "pending" to "executing" in one database statement, so of any number of repeated requests, on any instance, one carries it out and the others return its result. If an instance stops half-way, another one finishes the job with the same idempotency key.
+An approved change goes from "pending" to "executing" in one database statement, so of any number of repeated requests, on any instance, one carries it out and the others return its result. If an instance stops half-way, another one finishes the job with the same idempotency key. Because every request can be repeated safely, the proxy sends a request once more when it ran into a connection that an instance had just closed.
 
 ### The call log
 
-Every use of a tool is written down before anything is done: who, which tool, which server, how long, and at which check it was stopped. **If it cannot be written, nothing is returned and nothing is changed.** Search texts, notes and reasons are logged as their length only, tokens and handles not at all. Entries are deleted after 90 days (`CALL_LOG_DAYS`).
+Every use of a tool is written down: who, which tool, which server, how long, and at which check it was stopped. A call that may change something is recorded before anything is done, and one that only reads before its answer goes out. **If it cannot be written, nothing is returned and nothing is changed.** Search texts, notes and reasons are logged as their length only, tokens and handles not at all. Entries are deleted after 90 days (`CALL_LOG_DAYS`).
+
+- **It shows when it was tampered with.** Every record is signed with a key that the database does not hold, and records older than a minute are sealed in blocks that are chained to each other. `npm run log:verify` finds a record that was changed, added or removed.
+- **Changes to the policy file** are in the same log, with who was added, removed or changed.
+- **It can be copied elsewhere:** as JSON Lines from the console or with `npm run log:export`, or as one line per record on standard output for a log collector (`AUDIT_STDOUT=true`).
+- **Monitoring.** Each instance has Prometheus metrics at `/metrics`, which the public address does not serve. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every call is a span in OpenTelemetry format, with the requests to the company API under it, joined to the caller's trace.
 
 ## Tests
 
@@ -140,7 +157,8 @@ The tests start the real services on free ports and go through real sign-ins. Fo
 - Requests without a valid token are refused but not logged, because there is nobody to log them for.
 - Calls over the rate limit are logged too, so a signed-in person can make the log grow. Requests that are no tool calls are not limited.
 - Signing out of the console removes the cookie. A copy of it would work until it expires, one hour after signing in.
-- Whoever can write to the database can change the call log.
+- Whoever can write to the database can delete the newest minute of the call log, or all of it. `log:verify` shows the second, not the first. Whoever also holds the audit key can forge the log. A copy kept elsewhere is the defence against both.
+- Traces were checked against a test receiver that reads the OpenTelemetry JSON format, not against a tracing product.
 - Over stdio, a changed policy applies from the next connection on, not the next call.
 
 ## License

@@ -41,6 +41,7 @@ const services = createServices({
   policy,
   readOnly,
   signer: new Signer(process.env.SIGNING_KEY || randomBytes(32).toString("base64url")),
+  auditKey: process.env.AUDIT_KEY || randomBytes(32).toString("base64url"),
   // The approval page can only show what is in the database that both use.
   consoleUrl: process.env.DATABASE_URL ? process.env.CONSOLE_URL || undefined : undefined,
 });

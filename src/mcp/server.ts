@@ -16,11 +16,13 @@ import type { Ledger, Summary } from "../actions/ledger.ts";
 import { READ_SCOPE, WRITE_SCOPE } from "../shared/scopes.ts";
 import type { Signer } from "../shared/signer.ts";
 import { visibleText } from "../shared/text.ts";
+import type { Tracer } from "../shared/tracing.ts";
 import { type CallEnd, type CallLog, type Outcome, summarizeArguments } from "../store/call-log.ts";
 import type { RateLimiter } from "../store/rate-limiter.ts";
 import type { CompanyApi } from "./company-api.ts";
 import { type ConfirmationInput, confirmWrite } from "./confirmation.ts";
 import { ToolError } from "./errors.ts";
+import type { Metrics } from "./metrics.ts";
 import type { Access } from "./policy.ts";
 import { TOOLS } from "./tools/index.ts";
 import type { ReadTool } from "./tools/tool.ts";
@@ -33,6 +35,8 @@ export interface Services {
   ledger: Ledger;
   approvals: Approvals;
   log: CallLog;
+  metrics: Metrics;
+  tracer: Tracer;
   limiter: RateLimiter;
   approvalUrl?: (actionId: string) => string;
 }
@@ -79,11 +83,19 @@ function readConfirmation(server: McpServer, ctx: ServerContext): ConfirmationIn
   };
 }
 
+/** Worked out once. A server is built for every request, and turning schemas into JSON was a third of that. */
+// Arguments are checked in run(), so that a call with wrong ones is logged and limited like any other.
+const inputSchema = (tool: ReadTool | WriteTool) =>
+  fromJsonSchema(z.toJSONSchema(tool.input, { io: "input" }) as never, {
+    getValidator: () => (data) => ({ valid: true, data: data as never, errorMessage: undefined }),
+  });
+const INPUT_SCHEMAS = new Map(Object.values(TOOLS).map((tool) => [tool.name, inputSchema(tool)]));
+
 const OUTCOME_BY_GATE: Partial<Record<ToolError["gate"], Outcome>> = { rate: "limited", input: "invalid" };
 
 /** Builds the server for one request, with only the tools that this person's role has. */
 export function createServer(access: Access, services: Services, scopes?: readonly string[]): McpServer {
-  const { log, limiter, ledger, signer, api, approvals, approvalUrl } = services;
+  const { log, limiter, ledger, signer, api, approvals, approvalUrl, metrics, tracer } = services;
   const server = new McpServer(
     { name: "brindlecask-internal-api", version: "0.2.0" },
     {
@@ -168,20 +180,35 @@ export function createServer(access: Access, services: Services, scopes?: readon
     }
   }
 
-  /** No record, no answer: the log entry is opened before anything happens and closed before anything is returned. */
-  async function call(tool: ReadTool | WriteTool, input: unknown, ctx: ServerContext) {
+  /**
+   * No record, no answer. A call that may change something is written down before anything happens and completed
+   * before anything is returned. One that only reads is written down once, when its outcome is known: until then
+   * nothing has left the server.
+   */
+  function call(tool: ReadTool | WriteTool, input: unknown, ctx: ServerContext) {
     const started = performance.now();
-    try {
-      const id = await log.begin(callStart(tool.name, input, ctx));
-      const { reply, end } = await run(tool, input, ctx);
-      await log.finish(id, { ...end, duration_ms: performance.now() - started });
-      return reply;
-    } catch (err) {
-      console.error(`${tool.name}: the call could not be recorded:`, err);
-      const after =
-        tool.kind === "write" ? " If you were confirming a change, use check_action to see what became of it." : "";
-      return failure(`Withheld: this call could not be written to the call log, so no result is returned.${after}`);
-    }
+    const start = callStart(tool.name, input, ctx);
+    return tracer.span(`tools/call ${tool.name}`, "server", async (describe) => {
+      let outcome = "not recorded";
+      try {
+        const open = tool.kind === "write" ? await log.begin(start) : undefined;
+        const { reply, end } = await run(tool, input, ctx);
+        const finished = { ...end, duration_ms: performance.now() - started };
+        if (open) await log.finish(open, finished);
+        else await log.record(start, finished);
+        outcome = end.outcome;
+        return reply;
+      } catch (err) {
+        console.error(`${tool.name}: the call could not be recorded:`, err);
+        const after =
+          tool.kind === "write" ? " If you were confirming a change, use check_action to see what became of it." : "";
+        return failure(`Withheld: this call could not be written to the call log, so no result is returned.${after}`);
+      } finally {
+        metrics.observe(tool.name, outcome, performance.now() - started);
+        const failed = outcome === "failed" || outcome === "not recorded";
+        describe({ "mcp.tool.name": tool.name, "mcp.outcome": outcome, "enduser.id": access.person }, failed);
+      }
+    });
   }
 
   for (const tool of Object.values(TOOLS)) {
@@ -192,10 +219,7 @@ export function createServer(access: Access, services: Services, scopes?: readon
       {
         title: tool.title,
         description: tool.description,
-        // Arguments are checked in run(), so that a call with wrong ones is logged and limited like any other.
-        inputSchema: fromJsonSchema(z.toJSONSchema(tool.input, { io: "input" }) as never, {
-          getValidator: () => (data) => ({ valid: true, data: data as never, errorMessage: undefined }),
-        }),
+        inputSchema: INPUT_SCHEMAS.get(tool.name) as ReturnType<typeof inputSchema>,
         outputSchema: tool.output,
         annotations:
           tool.kind === "read"

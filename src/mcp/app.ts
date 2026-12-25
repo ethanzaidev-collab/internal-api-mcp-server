@@ -95,6 +95,11 @@ export function createMcpApp(options: McpAppOptions): Express {
   app.get("/healthz", (_req, res) => {
     res.json({ status: "ok" });
   });
+  // For the monitoring system inside the network. The proxy does not pass this path on.
+  app.get("/metrics", async (_req, res) => {
+    const { registry } = services.metrics;
+    res.type(registry.contentType).send(await registry.metrics());
+  });
   app.use(
     mcpAuthMetadataRouter({
       oauthMetadata,
@@ -108,7 +113,7 @@ export function createMcpApp(options: McpAppOptions): Express {
     authenticate,
     authorize,
     recordForbiddenCalls,
-    (req, res) => void node(req, res, req.body),
+    (req, res) => void services.tracer.continueFrom(req.headers.traceparent, () => node(req, res, req.body)),
   );
   // Express would answer with the stack trace, which names files and versions.
   app.use(((err, _req, res, next) => {

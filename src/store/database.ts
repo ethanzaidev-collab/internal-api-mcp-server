@@ -5,6 +5,12 @@ import pg from "pg";
 export interface Database {
   // biome-ignore lint/suspicious/noExplicitAny: rows are typed where they are read
   query<Row = any>(sql: string, params?: unknown[]): Promise<Row[]>;
+  /**
+   * For writes that may be lost in a crash without harm, such as the rate limit's counters. The database answers
+   * without waiting for its disk.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: rows are typed where they are read
+  queryRelaxed<Row = any>(sql: string, params?: unknown[]): Promise<Row[]>;
   close(): Promise<void>;
 }
 
@@ -45,6 +51,22 @@ CREATE TABLE IF NOT EXISTS calls (
   instance text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS calls_by_time ON calls (started_at DESC);
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'call';
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS uid text;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS sig text;
+CREATE UNIQUE INDEX IF NOT EXISTS calls_uid ON calls (uid);
+
+CREATE TABLE IF NOT EXISTS audit_seals (
+  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  from_id integer NOT NULL,
+  to_id integer NOT NULL,
+  records integer NOT NULL,
+  digest text NOT NULL,
+  previous text NOT NULL UNIQUE,
+  sig text NOT NULL,
+  sealed_at timestamptz NOT NULL DEFAULT now(),
+  pruned_sig text
+);
 
 CREATE TABLE IF NOT EXISTS rate_limits (
   person text PRIMARY KEY,
@@ -60,10 +82,8 @@ export async function openDatabase(url?: string): Promise<Database> {
   if (!url) {
     const lite = new PGlite();
     await lite.exec(SCHEMA);
-    return {
-      query: async (sql, params) => (await lite.query(sql, params)).rows as never,
-      close: () => lite.close(),
-    };
+    const query = async (sql: string, params?: unknown[]) => (await lite.query(sql, params)).rows as never;
+    return { query, queryRelaxed: query, close: () => lite.close() };
   }
   const pool = new pg.Pool({
     connectionString: url,
@@ -75,5 +95,19 @@ export async function openDatabase(url?: string): Promise<Database> {
   pool.on("error", (err) => console.error("database:", err.message));
   // Two instances starting together would race on CREATE ... IF NOT EXISTS. The lock ends with the statement's transaction.
   await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(827008270); ${SCHEMA} COMMIT;`);
-  return { query: async (sql, params) => (await pool.query(sql, params)).rows as never, close: () => pool.end() };
+  const relaxed = new pg.Pool({
+    connectionString: url,
+    max: 4,
+    connectionTimeoutMillis: 3_000,
+    statement_timeout: 5_000,
+    options: "-c synchronous_commit=off",
+  });
+  relaxed.on("error", (err) => console.error("database:", err.message));
+  return {
+    query: async (sql, params) => (await pool.query(sql, params)).rows as never,
+    queryRelaxed: async (sql, params) => (await relaxed.query(sql, params)).rows as never,
+    close: async () => {
+      await Promise.all([pool.end(), relaxed.end()]);
+    },
+  };
 }

@@ -110,14 +110,22 @@ test("a call that cannot be recorded returns nothing and changes nothing", async
 
 test("a result whose record cannot be completed is withheld too", async () => {
   const { db } = context.stack;
-  await db.query("ALTER TABLE calls RENAME COLUMN duration_ms TO away");
+  const session = await context.signIn(ANA, "auto", () => ({ action: "accept", content: { confirm: true } }));
+  // Once with the log working, so that the token covers changes.
+  await ask(session, "add_customer_note", { customer_id: "C-1001", text: "Works" });
+  const before = (await last(ANA))[0]?.id;
+  // The log takes the note that a call has started, and nothing after that.
+  await db.query("ALTER TABLE calls ADD CONSTRAINT stuck CHECK (outcome = 'started') NOT VALID");
   try {
-    expect(await refusal(await context.signIn(ANA), "list_orders")).toContain("Withheld");
+    expect(await refusal(session, "list_orders")).toContain("Withheld");
+    // A call that only reads is written down once, at the end. Nothing was returned, so nothing is missing.
+    expect((await last(ANA))[0]?.id).toBe(before);
+    expect(await refusal(session, "add_customer_note", { customer_id: "C-1001", text: "Stuck" })).toContain("Withheld");
   } finally {
-    await db.query("ALTER TABLE calls RENAME COLUMN away TO duration_ms");
+    await db.query("ALTER TABLE calls DROP CONSTRAINT stuck");
   }
-  // The entry from before the work started is still there.
-  expect((await last(ANA))[0]).toMatchObject({ tool: "list_orders", outcome: "started" });
+  // For a call that could change something, the entry from before the work started is still there.
+  expect((await last(ANA))[0]).toMatchObject({ tool: "add_customer_note", outcome: "started" });
 });
 
 describe("the rate limit", () => {

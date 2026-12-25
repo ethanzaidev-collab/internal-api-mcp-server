@@ -14,6 +14,7 @@ import { createProxy } from "./proxy/app.ts";
 import { configFile, readPeople } from "./shared/config-files.ts";
 import { listen } from "./shared/listen.ts";
 import { Signer } from "./shared/signer.ts";
+import { createTracer, NO_TRACING } from "./shared/tracing.ts";
 import { CallLog } from "./store/call-log.ts";
 import { type Database, openDatabase } from "./store/database.ts";
 import type { RateLimit } from "./store/rate-limiter.ts";
@@ -29,6 +30,8 @@ export interface StackOptions {
   readOnly?: boolean;
   rateLimit?: RateLimit;
   onUpstreamRequest?: CompanyApiOptions["onRequest"];
+  /** Where to send traces, as OTLP over HTTP. */
+  otlpEndpoint?: string;
   /** Lets tests put something between the server and the company API. */
   wrapApi?: (api: CompanyApi) => CompanyApi;
 }
@@ -43,6 +46,8 @@ export interface Stack {
   /** The login service's private key. Tests sign their forged tokens with it. */
   signingKey: JWK;
   db: Database;
+  /** The call log, as the console writes and checks it. */
+  log: CallLog;
   instances: { name: string; url: string; stop(): Promise<void> }[];
   close(): Promise<void>;
 }
@@ -98,7 +103,12 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       }),
     );
 
-    const client = createCompanyApiClient(companyApi.url, serviceKey);
+    const tracer = options.otlpEndpoint
+      ? createTracer({ endpoint: options.otlpEndpoint, service: "internal-api-mcp-server", instance: "stack" })
+      : NO_TRACING;
+    cleanup.push(() => tracer.flush());
+    const auditKey = secret();
+    const client = createCompanyApiClient(companyApi.url, serviceKey, { tracer });
     const api = options.wrapApi?.(client) ?? client;
     const { readOnly, rateLimit } = options;
     const signer = new Signer(secret());
@@ -112,6 +122,8 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
         api,
         policy,
         signer,
+        auditKey,
+        tracer,
         readOnly,
         rateLimit,
         consoleUrl: consoleServer.url,
@@ -133,6 +145,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     proxy.serve(createProxy(instances.map((i) => i.url)));
 
     const ledger = new Ledger(db);
+    const log = new CallLog(db, "console", auditKey);
     consoleServer.serve(
       createConsole({
         consoleUrl: consoleServer.url,
@@ -142,7 +155,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
         policy,
         ledger,
         approvals: new Approvals({ ledger, api, policy, readOnly }),
-        log: new CallLog(db, "console"),
+        log,
       }),
     );
     const { url: issuer } = login;
@@ -154,6 +167,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       password,
       signingKey,
       db,
+      log,
       instances,
       close,
     };

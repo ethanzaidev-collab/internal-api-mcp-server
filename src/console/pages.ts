@@ -133,7 +133,7 @@ const OUTCOME_TEXT: Record<CallRecord["outcome"], string> = {
 export function callsPage(
   viewer: Viewer,
   calls: CallRecord[],
-  filter: { outcome?: string; person?: string },
+  filter: { outcome?: string; person?: string; kind?: string },
   more: boolean,
 ) {
   const query = (changes: Record<string, string | number | undefined>) => {
@@ -148,6 +148,8 @@ export function callsPage(
     "/calls",
     html`<h1>Calls</h1><p class="quiet">Each bar shows the checks from left to right: ${TRACK.map((t) => t.label.toLowerCase()).join(", ")}. Red is where a call was stopped.</p>
 <nav class="filters">${option(undefined, "All")}${OUTCOMES.map((o) => option(o, OUTCOME_TEXT[o as CallRecord["outcome"]]))}
+<a href="${query({ kind: filter.kind ? undefined : "admin", outcome: undefined })}"${filter.kind && trusted(' aria-current="true"')}>Admin actions</a>
+<a href="/audit.jsonl">Download as JSON Lines</a>
 ${filter.person && html`<a href="${query({ person: undefined })}">Only ${filter.person}. Show everybody</a>`}</nav>
 ${
   calls.length === 0
@@ -160,7 +162,7 @@ ${calls.map(
 <td>${c.tool}<br><span class="quiet">${Object.entries(c.arguments)
     .map(([name, value]) => `${name}: ${value}`)
     .join(", ")}</span></td>
-<td>${track(c)}</td>
+<td>${c.kind === "call" && track(c)}</td>
 <td${c.stopped_at && trusted(' class="stopped"')}>${OUTCOME_TEXT[c.outcome]}<br><span class="quiet">${c.reason}</span></td>
 <td class="number">${c.duration_ms}</td><td class="nowrap">${c.instance}</td></tr>`,
 )}</tbody></table>${more && html`<p><a href="${query({ before: calls.at(-1)?.id })}">Older calls</a></p>`}`

@@ -49,9 +49,12 @@ test("one server stops in the middle of a conversation and the rest goes on", as
 });
 
 test("no request is lost on a connection that died unnoticed", async () => {
-  // What a container that is killed leaves behind: a connection that worked for the last request and not for this one.
+  // What a container that is killed can leave behind: a connection that worked for the last request and not for
+  // this one. A connection that has sat unused for a moment is therefore not used again.
   const answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok";
+  let connections = 0;
   const backend = createTcpServer((socket) => {
+    connections++;
     socket.on("error", () => {});
     socket.once("data", () => {
       socket.write(answer);
@@ -60,10 +63,56 @@ test("no request is lost on a connection that died unnoticed", async () => {
   });
   await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));
   const proxy = await listen(0);
-  proxy.serve(createProxy([`http://127.0.0.1:${(backend.address() as { port: number }).port}`]));
+  proxy.serve(createProxy([`http://127.0.0.1:${(backend.address() as { port: number }).port}`], { idleMs: 30 }));
   for (let i = 0; i < 4; i++) {
-    expect((await rawRequest(`http://127.0.0.1:${proxy.port}/`, "POST", {})).body).toBe("ok");
+    expect((await rawRequest(`http://127.0.0.1:${proxy.port}/mcp`, "POST", {})).body).toBe("ok");
+    await new Promise((resolve) => setTimeout(resolve, 80));
   }
+  expect(connections).toBe(4);
+  await proxy.close();
+  backend.close();
+});
+
+test("under load, connections to a server are used again, and one that is down is left out for a while", async () => {
+  let connections = 0;
+  const backend = createServer((_req, res) => res.end("ok")).on("connection", () => connections++);
+  await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));
+  const free = await listen(0);
+  await free.close();
+  const proxy = await listen(0);
+  const alive = `http://127.0.0.1:${(backend.address() as { port: number }).port}`;
+  proxy.serve(createProxy([`http://127.0.0.1:${free.port}`, alive]));
+  for (let i = 0; i < 40; i++) {
+    expect((await rawRequest(`http://127.0.0.1:${proxy.port}/mcp`, "POST", {})).body).toBe("ok");
+  }
+  expect(connections).toBe(1);
+  await proxy.close();
+  backend.closeAllConnections();
+  backend.close();
+});
+
+test("a request that ran into a connection which the server had just closed is sent once more", async () => {
+  // First a normal answer, so that the proxy keeps the connection. Then the server closes it as the next request
+  // arrives, which is what a server that shuts down does with its unused connections.
+  const answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok";
+  let requests = 0;
+  const backend = createTcpServer((socket) => {
+    socket.on("error", () => {});
+    let seen = 0;
+    socket.on("data", () => {
+      requests++;
+      if (++seen === 1) socket.write(answer);
+      else socket.resetAndDestroy();
+    });
+  });
+  await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));
+  const proxy = await listen(0);
+  proxy.serve(createProxy([`http://127.0.0.1:${(backend.address() as { port: number }).port}`]));
+  for (let i = 0; i < 3; i++) {
+    expect((await rawRequest(`http://127.0.0.1:${proxy.port}/mcp`, "POST", {})).body).toBe("ok");
+  }
+  // Three answered, and the second one was first sent into the closed connection.
+  expect(requests).toBe(4);
   await proxy.close();
   backend.close();
 });
@@ -87,13 +136,13 @@ test("a request that a server had already taken is not sent to another one", asy
   const port = (dying.address() as { port: number }).port;
   const proxy = await listen(0);
   proxy.serve(createProxy([`http://127.0.0.1:${port}`, `http://127.0.0.1:${port}`]));
-  const answer = await rawRequest(`http://127.0.0.1:${proxy.port}/`, "POST", {});
+  const answer = await rawRequest(`http://127.0.0.1:${proxy.port}/mcp`, "POST", {});
   expect([answer.status, received]).toEqual([502, 1]);
   await proxy.close();
   dying.close();
 });
 
-test("the path of a request cannot pick the server, and with none left the proxy says so", async () => {
+test("the proxy passes on what clients need and nothing else, and with no server left it says so", async () => {
   const free = await listen(0);
   await free.close();
   const backend = await listen(0);
@@ -105,12 +154,19 @@ test("the path of a request cannot pick the server, and with none left the proxy
   const proxy = await listen(0);
   proxy.serve(createProxy([`http://127.0.0.1:${free.port}`, `http://127.0.0.1:${backend.port}`]));
   const { request } = await import("node:http");
-  const body = await new Promise((resolve) => {
-    request({ port: proxy.port, path: "//evil.example/x" }, (res) => res.on("data", (d) => resolve(String(d)))).end();
-  });
-  expect([body, paths]).toEqual(["ours", ["//evil.example/x"]]);
+  const get = (path: string) =>
+    new Promise<[number | undefined, string]>((resolve) => {
+      request({ port: proxy.port, path }, (res) => res.on("data", (d) => resolve([res.statusCode, String(d)]))).end();
+    });
+  // A path that names another host, an instance's own pages, and the address in its absolute form.
+  for (const path of ["//evil.example/mcp", "/metrics", "/healthz", "/mcp/../metrics", "http://evil.example/mcp"]) {
+    expect((await get(path))[0], path).toBe(404);
+  }
+  expect(await get("/mcp?x=1")).toEqual([200, "ours"]);
+  expect(await get("/.well-known/oauth-protected-resource/mcp")).toEqual([200, "ours"]);
+  expect(paths).toEqual(["/mcp?x=1", "/.well-known/oauth-protected-resource/mcp"]);
   await backend.close();
-  expect((await rawRequest(`http://127.0.0.1:${proxy.port}/`, "GET", {})).status).toBe(503);
+  expect((await rawRequest(`http://127.0.0.1:${proxy.port}/mcp`, "GET", {})).status).toBe(503);
   await proxy.close();
 });
 

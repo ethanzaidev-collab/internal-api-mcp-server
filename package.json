@@ -20,7 +20,10 @@
     "check": "npm run lint && npm run typecheck && npm test",
     "eval": "tsx eval/report.ts",
     "latency": "tsx eval/latency.ts",
-    "conformance": "tsx scripts/conformance.ts"
+    "conformance": "tsx scripts/conformance.ts",
+    "log:verify": "tsx --env-file-if-exists=.env src/audit.ts verify",
+    "log:export": "tsx --env-file-if-exists=.env src/audit.ts export",
+    "load": "tsx eval/load.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4",
@@ -33,6 +36,7 @@
     "oidc-provider": "9.16.3",
     "openid-client": "6.9.1",
     "pg": "8.23.1",
+    "prom-client": "15.1.3",
     "tsx": "4.23.16",
     "zod": "4.6.7"
   },

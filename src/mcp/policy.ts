@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import * as z from "zod";
 import { REGIONS, type Region } from "../company-api/types.ts";
+import type { CallLog } from "../store/call-log.ts";
 
 export const TOOL_NAMES = [
   "find_customers",
@@ -81,6 +83,44 @@ export function accessFor(policy: Policy, person: string, { readOnly = false } =
     hidden: new Set(role.hidden_fields),
     maxCreditPercent: role.max_credit_percent,
     seesCallLog: role.sees_call_log,
+  };
+}
+
+/** What differs between two versions of the policy, in names only. */
+function differences(before: Policy, after: Policy) {
+  const compare = (a: Record<string, unknown>, b: Record<string, unknown>) => ({
+    added: Object.keys(b).filter((key) => !Object.hasOwn(a, key)),
+    removed: Object.keys(a).filter((key) => !Object.hasOwn(b, key)),
+    changed: Object.keys(a).filter((key) => Object.hasOwn(b, key) && JSON.stringify(a[key]) !== JSON.stringify(b[key])),
+  });
+  const people = compare(before.people, after.people);
+  const roles = compare(before.roles, after.roles);
+  return {
+    people_added: people.added,
+    people_removed: people.removed,
+    people_changed: people.changed,
+    roles_changed: [...roles.added, ...roles.removed, ...roles.changed],
+  };
+}
+const digest = (policy: Policy) => createHash("sha256").update(JSON.stringify(policy)).digest("hex").slice(0, 16);
+
+/**
+ * Writes every change of the policy into the call log, with what changed. Who edited the file is not known here:
+ * that is in the history of wherever the file is kept.
+ */
+export function announceChanges(policy: () => Policy, log: Pick<CallLog, "admin">): () => Policy {
+  let seen: Policy | undefined;
+  return () => {
+    const now = policy();
+    if (seen && seen !== now && digest(seen) !== digest(now)) {
+      const details = { before: digest(seen), after: digest(now), ...differences(seen, now) };
+      const by = { person: "policy file", role: "-" };
+      void log
+        .admin(by, "policy changed", details, `policy ${details.before} ${details.after}`)
+        .catch((err) => console.error("policy change not recorded:", err.message));
+    }
+    seen = now;
+    return now;
   };
 }
 

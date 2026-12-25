@@ -18,7 +18,7 @@ export class RateLimiter {
 
   async allow(person: string): Promise<boolean> {
     const refilled = `LEAST($2, r.tokens + GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp() - r.updated_at)) * $3)`;
-    const rows = await this.#db.query(
+    const rows = await this.#db.queryRelaxed(
       `INSERT INTO rate_limits AS r (person, tokens, updated_at)
        VALUES ($1, $2::double precision - 1, clock_timestamp())
        ON CONFLICT (person) DO UPDATE SET tokens = ${refilled} - 1, updated_at = clock_timestamp()
