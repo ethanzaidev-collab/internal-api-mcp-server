@@ -35,6 +35,8 @@ const STYLE = `
   .call .legend { margin: 0 0 .6rem .8rem; }
   #transcript > .sheet { margin-top: .8rem; margin-bottom: 1.1rem; max-width: 34rem; }
   .problem { border-left: 2px solid var(--stop); padding: .2rem 0 .2rem .8rem; }
+  .note { border-left: 2px solid var(--ink); padding: .2rem 0 .2rem .8rem; margin: 0 0 1.1rem 6.5rem; }
+  #transcript > .note { max-width: 44rem; }
   #ask { border-top: 1px solid var(--rule); padding: 1rem 2.5rem 1.25rem; }
   #ask form { display: flex; gap: .75rem; max-width: 50.5rem; } #ask textarea { flex: 1; resize: none; height: 2.6rem; box-sizing: border-box; }
   #ask .try { margin: .7rem 0 0; max-width: 50.5rem; } #ask .try button { margin: 0 1.1rem .25rem 0; text-align: left; font-weight: 400; }
@@ -43,7 +45,7 @@ const STYLE = `
   .start { grid-column: 1 / -1; max-width: 34rem; padding: 14vh 2.5rem 0; margin: 0 auto; }
   .start .mark { font-size: 3.2rem; } .start p { margin: 1rem 0; } .start .button { margin-top: .5rem; }
   @media (max-width: 760px) { body { grid-template-columns: 1fr; } aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); }
-    main { height: auto; } .turn { grid-template-columns: 1fr; } .call, .sheet, .problem, #transcript > .empty { margin-left: 0; } .call summary { grid-template-columns: 1fr max-content; } .call .args, .call .number { display: none; }
+    main { height: auto; } .turn { grid-template-columns: 1fr; } .call, .sheet, .problem, .note, #transcript > .empty { margin-left: 0; } .call summary { grid-template-columns: 1fr max-content; } .call .args, .call .number { display: none; }
     #transcript, #ask { padding-left: 1.25rem; padding-right: 1.25rem; } }
 `;
 
@@ -56,7 +58,7 @@ const SCRIPT = `
     const holder = document.createElement("template"); holder.innerHTML = html;
     const item = holder.content.firstElementChild, old = document.getElementById(id);
     if (old) { if (old.open) item.open = true; old.replaceWith(item); } else log.append(item);
-    document.querySelector(".empty")?.remove();
+    document.querySelector(".empty")?.remove(); document.querySelector(".try.starter")?.remove();
     item.scrollIntoView({ block: "nearest" });
   }
   function busy(now) { form.elements.send.disabled = now; for (const b of document.querySelectorAll(".try button")) b.disabled = now; }
@@ -81,9 +83,10 @@ const SCRIPT = `
   form.addEventListener("submit", (event) => { event.preventDefault(); ask(box.value); });
   box.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); ask(box.value); } });
   document.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-ask], button[data-answer]");
+    const button = event.target.closest("button[data-ask], button[data-answer], button[data-resend]");
     if (!button) return;
     if (button.dataset.ask) ask(button.dataset.ask);
+    else if (button.dataset.resend) { if (!form.elements.send.disabled) { busy(true); send("/resend", { form: button.dataset.resend }).then(poll); } }
     else { for (const b of button.parentElement.querySelectorAll("button")) b.disabled = true; send("/answer", { form: button.dataset.form, answer: button.dataset.answer }); }
   });
   if (document.body.dataset.busy === "true") { busy(true); poll(); }
@@ -146,7 +149,12 @@ ${view.consoleUrl && html`<h2>Elsewhere</h2><p><a href="${view.consoleUrl}">Cons
     }
 <form><textarea name="text" maxlength="2000" required aria-label="Your question" placeholder="${view.assistant.scripted ? "Pick a question below" : "Ask about a customer, an order or sales"}"></textarea>
 <button name="send">Ask</button></form>
-${view.suggestions.length > 0 && html`<p class="try">${view.suggestions.map((s) => html`<button type="button" class="link" data-ask="${s}">${s}</button>`)}</p>`}
+${
+  // With a model, the questions are only a way to get started. Without one, they are all that can be asked.
+  view.suggestions.length > 0 &&
+  (view.assistant.scripted || view.items.length === 0) &&
+  html`<p class="try${!view.assistant.scripted && " starter"}">${view.suggestions.map((s) => html`<button type="button" class="link" data-ask="${s}">${s}</button>`)}</p>`
+}
 </div></main>`,
     html` data-token="${view.token}" data-busy="${String(view.busy)}"`,
     view.nonce,
@@ -292,7 +300,15 @@ ${outside && html`<p class="legend quiet"><mark class="outside">Underlined</mark
 
 export type FormState = "open" | "yes" | "no" | "lapsed";
 
-export function formItem(id: string, form: Form, state: FormState): string {
+/** What became of the same request when it was sent a second time. */
+export const resentItem = (id: string, same: boolean, what: string) =>
+  html`<p class="${same ? "note" : "problem"}" id="${id}" role="status">${
+    same
+      ? `The server returned the result of the first time${what && ` (${what})`} and did nothing again.`
+      : "The server did not return the result of the first time. That should not happen."
+  }</p>`.text;
+
+export function formItem(id: string, form: Form, state: FormState, resendable = false): string {
   const settled: Record<Exclude<FormState, "open">, string> = {
     yes: "You said yes.",
     no: "You said no. Nothing was changed.",
@@ -306,6 +322,10 @@ ${
     ? html`<div><button data-form="${id}" data-answer="yes">${form.approveLabel}</button>
 <button class="plain" data-form="${id}" data-answer="no">Reject</button></div>
 <p class="quiet">The server asks you, not the model. Nothing changes until you decide.</p>`
-    : html`<p role="status"><strong>${settled[state]}</strong></p>`
+    : html`<p role="status"><strong>${settled[state]}</strong></p>
+${
+  resendable &&
+  html`<p class="quiet">A client that loses the reply sends its request again. <button class="link" data-resend="${id}">Send this one again</button> to see what the server does with it.</p>`
+}`
 }</section>`.text;
 }

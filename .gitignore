@@ -12,3 +12,5 @@ __pycache__/
 *.pyc
 PLAN.md
 certs/
+.chatgpt/
+tools/demo/takes/

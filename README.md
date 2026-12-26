@@ -18,7 +18,7 @@ npm run demo     # the whole path once, with a script in place of the model and 
 npm start        # keeps running
 ```
 
-Then open `http://127.0.0.1:8277`, sign in, and click one of the questions under the box. Without an API key the chat window follows a script and says so: the tool calls are real, the order of the calls and the wording of the answers are fixed. With `ANTHROPIC_API_KEY` in `.env`, Claude answers and you can ask anything.
+Then open `http://127.0.0.1:8277`, sign in, and click one of the questions under the box. Without a model the chat window follows a script and says so: the tool calls are real, the order of the calls and the wording of the answers are fixed. With a model you can ask anything. There are three ways to connect one: `ANTHROPIC_API_KEY` in `.env`, `OPENAI_API_KEY` and `OPENAI_MODEL` in `.env`, or your own ChatGPT plan with `npm run chatgpt -- login`.
 
 | Address                              | What                                            |
 | ------------------------------------ | ----------------------------------------------- |
@@ -117,13 +117,30 @@ The last column needs test tools, prompts and resources that a test server bring
 
 ## What is sent to the model
 
-Only when you put a key into `.env`. Without one, nothing leaves your machine.
+Only when you connect a model. Without one, nothing leaves your machine.
 
-- **Sent to Anthropic's API:** the prompt in `src/client/prompt.ts` with the name and work address of the signed-in person, the descriptions of the tools that this person has, what the person types, and what the tools return. The server has already cut that down to what the person may see, so the model never holds a record of another region or a field that the role hides.
+- **Sent to the model's provider, Anthropic or OpenAI:** the prompt in `src/client/prompt.ts` with the name and work address of the signed-in person, the descriptions of the tools that this person has, what the person types, and what the tools return. The server has already cut that down to what the person may see, so the model never holds a record of another region or a field that the role hides.
 - **Not sent:** passwords, tokens, the policy, the call log, and anything about other people.
 - **The model cannot say yes to a change.** The confirmation form comes from the server and is answered by a click in the page. The click goes to the server, not through the model.
 
 The chat window is the same kind of client as Claude or Cursor: it signs the person in at the login service, never sees the password, and learns who signed in from the ID token.
+
+### Your ChatGPT plan in place of an API key
+
+```bash
+npm run chatgpt -- login     # opens the browser; you sign in and approve there
+npm start
+```
+
+This is OpenAI's Sign in with ChatGPT for open-source apps. The first sign-in registers this installation as an agent of your ChatGPT account, which you name and approve in the browser. After that, questions in the chat window count against your plan. `status`, `models` and `logout` are the other commands.
+
+- **Only the documented route:** authorization code with PKCE to a listener on `127.0.0.1`, then the public Responses API with a token that lives for an hour. No private endpoint, and no other tool's sign-in.
+- **The identity is checked:** the ID token's signature against OpenAI's published keys, its issuer, audience, expiry, and the nonce of this very attempt. A sign-in that fails any of these saves nothing.
+- **The credentials stay on your machine,** in `.chatgpt/chatgpt.json` in this folder (`CHATGPT_HOME` moves it), readable by you only and never committed. A refresh token is used up by each renewal, so renewals happen one at a time and the new one is saved first.
+- **It does not pick the most expensive model.** Without `CHATGPT_MODEL`, it takes the newest middle tier that your account lists.
+- **OpenAI's [Sign in with ChatGPT Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) apply.** A sign-in may only serve the person who signed in, and the tokens stay on that person's machine. So this is for one person trying the chat window on their own computer. The demo accounts are that one person in different roles. Anything shared needs an API key.
+
+This project is not affiliated with or endorsed by OpenAI or Anthropic.
 
 ## How a call is checked
 
@@ -195,7 +212,9 @@ The tests start the real services on free ports and go through real sign-ins. Fo
 - Whoever can write to the database can delete the newest minute of the call log, or all of it. `log:verify` shows the second, not the first. Whoever also holds the audit key can forge the log. A copy kept elsewhere is the defence against both.
 - Traces were checked against a test receiver that reads the OpenTelemetry JSON format, not against a tracing product.
 - Over stdio, a changed policy applies from the next connection on, not the next call.
-- The chat window is for trying the server, not for production: conversations live in memory and end with the process, and only Anthropic's API is built in. That part is written from Anthropic's public documentation and tested against a stand-in. It has not been run against the real API yet.
+- The chat window is for trying the server, not for production: conversations live in memory and end with the process.
+- The three ways to connect a model are written from Anthropic's and OpenAI's public documentation and tested against stand-ins. None of them has been run against the real service yet.
+- The blind test measured Claude Sonnet 5.6 and nothing else. How another model uses the tools is not measured.
 
 ## License
 

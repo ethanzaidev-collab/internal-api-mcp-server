@@ -2,9 +2,9 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import express, { type Express, type Request, type Response } from "express";
 import { systemPrompt } from "../client/prompt.ts";
 import { serveFont } from "../shared/look.ts";
-import { type Assistant, AssistantError } from "./assistant.ts";
+import { type Assistant, AssistantError, type ToolReply } from "./assistant.ts";
 import { type AppRegistration, Connection, type Form } from "./connection.ts";
-import { answerItem, callItem, chatPage, formItem, problemItem, questionItem, startPage } from "./pages.ts";
+import { answerItem, callItem, chatPage, formItem, problemItem, questionItem, resentItem, startPage } from "./pages.ts";
 
 export interface ChatOptions {
   /** This window's own address. */
@@ -17,6 +17,13 @@ export interface ChatOptions {
   personClaim?: string;
   /** How long a confirmation form waits for the person. Shorter than the server keeps the prepared change. */
   formMs?: number;
+}
+
+interface Calling {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  asked?: boolean;
 }
 
 interface Item {
@@ -34,9 +41,16 @@ interface Session {
   busy: boolean;
   memory: unknown[];
   forms: Map<string, (yes: boolean) => void>;
+  /** Requests that carried a yes, by the form they answered, with what the server made of them. */
+  answered: Map<
+    string,
+    { form: Form; request: { input: string | URL; init: RequestInit }; call: Calling; first: ToolReply }
+  >;
+  /** The form that the person said yes to during the call that is on its way. */
+  yes?: { id: string; form: Form };
   waiting: Set<() => void>;
   /** The call that is on its way, so that the page can say that it waits for the person. */
-  calling?: { id: string; name: string; input: Record<string, unknown>; asked?: boolean };
+  calling?: Calling;
   counter: number;
   touched: number;
 }
@@ -105,6 +119,7 @@ export function createChat(options: ChatOptions): Express {
       const settle = (state: "yes" | "no" | "lapsed") => {
         clearTimeout(timer);
         if (!session.forms.delete(id)) return;
+        if (state === "yes") session.yes = { id, form };
         emit(session, { id, html: formItem(id, form, state) });
         resolve(state === "yes");
       };
@@ -127,12 +142,20 @@ export function createChat(options: ChatOptions): Express {
         memory: session.memory,
         question,
         async call(name, input) {
-          const call: NonNullable<Session["calling"]> = { id: nextId(session, "call"), name, input };
+          const call: Calling = { id: nextId(session, "call"), name, input };
           emit(session, { id: call.id, html: callItem(call) });
           session.calling = call;
           const started = performance.now();
           const reply = await connection.call(name, input);
           session.calling = undefined;
+          const request = connection.takeAnswered();
+          if (request && session.yes && !reply.isError) {
+            // From here on the page offers to send this very request again.
+            const { id, form } = session.yes;
+            session.answered.set(id, { form, request, call, first: reply });
+            emit(session, { id, html: formItem(id, form, "yes", true) });
+          }
+          session.yes = undefined;
           // With a form in between, the time is the person's, not the server's.
           const ms = call.asked ? undefined : Math.round(performance.now() - started);
           emit(session, { id: call.id, html: callItem({ ...call, reply, ms }) });
@@ -225,6 +248,7 @@ export function createChat(options: ChatOptions): Express {
       busy: false,
       memory: [],
       forms: new Map(),
+      answered: new Map(),
       waiting: new Set(),
       counter: 0,
       touched: Date.now(),
@@ -302,6 +326,50 @@ export function createChat(options: ChatOptions): Express {
       else {
         answer(req.body.answer === "yes");
         res.status(202).json({ status: "answered" });
+      }
+    }),
+  );
+
+  /** The request that carried the yes to this form, once more. What the server answers is shown like any call. */
+  app.post(
+    "/resend",
+    body,
+    forPage((session, req, res) => {
+      const answered = session.answered.get(String(req.body?.form));
+      if (!answered) res.status(404).json({ error: "There is no answered request for this form" });
+      else if (session.busy) res.status(409).json({ error: "The last question is still being answered" });
+      else {
+        session.busy = true;
+        res.status(202).json({ status: "sent again" });
+        const id = nextId(session, "call");
+        const call = { id, name: answered.call.name, input: { request: "the same as before, sent again" } };
+        emit(session, { id, html: callItem(call) });
+        const started = performance.now();
+        void session.connection
+          .resend(answered.request)
+          .then((reply) => {
+            emit(session, { id, html: callItem({ ...call, reply, ms: Math.round(performance.now() - started) }) });
+            const [first, again] = [answered.first.data?.result, reply.data?.result].map((result) =>
+              JSON.stringify(result),
+            );
+            const result = (reply.data?.result ?? {}) as Record<string, unknown>;
+            // The number that the company system gave the change, which is what would differ had it been made twice.
+            const what = result.credit_id ?? result.note_id;
+            const noteId = nextId(session, "note");
+            emit(session, {
+              id: noteId,
+              html: resentItem(noteId, first !== undefined && first === again, String(what ?? "")),
+            });
+          })
+          .catch((err) => {
+            console.error("chat:", err);
+            const problemId = nextId(session, "problem");
+            emit(session, { id: problemId, html: problemItem(problemId, "The request could not be sent again.") });
+          })
+          .finally(() => {
+            session.busy = false;
+            for (const wake of session.waiting) wake();
+          });
       }
     }),
   );

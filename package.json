@@ -12,6 +12,7 @@
     "start": "tsx --env-file-if-exists=.env src/start.ts",
     "demo": "tsx src/client/demo.ts",
     "chat": "tsx --env-file-if-exists=.env src/service.ts chat",
+    "chatgpt": "tsx --env-file-if-exists=.env src/chat/chatgpt-cli.ts",
     "stdio": "tsx --env-file-if-exists=.env src/stdio.ts",
     "setup": "tsx scripts/setup.ts",
     "lint": "biome check .",

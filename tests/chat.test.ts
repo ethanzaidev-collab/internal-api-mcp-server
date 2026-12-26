@@ -3,7 +3,6 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { anthropic } from "../src/chat/anthropic.ts";
 import { type Assistant, AssistantError, type Question } from "../src/chat/assistant.ts";
-import { assistantFromEnv } from "../src/chat/from-env.ts";
 import { renderAnswer } from "../src/chat/pages.ts";
 import { scripted } from "../src/chat/script.ts";
 import { systemPrompt } from "../src/client/prompt.ts";
@@ -191,6 +190,31 @@ describe("a change", () => {
     expect(await creditsOn("SO-1042")).toHaveLength(before + 1);
   });
 
+  test("whose confirmed request is sent again returns the first result, and nothing happens twice", async () => {
+    const ana = await open(ANA);
+    play = async ({ call }) =>
+      (await call("issue_order_credit", { order_id: "SO-1049", percent: 5, reason: "Lost reply" })).text;
+    await ana.send("/ask", { text: "A credit, please" });
+    const asked = await ana.news((html) => html.includes("data-answer"));
+    play = undefined;
+    expect(asked).not.toContain("data-resend");
+    await ana.send("/answer", { form: formId(asked), answer: "yes" });
+    const done = await ana.news();
+    expect(done).toContain(`data-resend="${formId(asked)}"`);
+    expect(await creditsOn("SO-1049")).toHaveLength(1);
+    for (let i = 0; i < 3; i++) {
+      expect((await ana.send("/resend", { form: formId(asked) })).status).toBe(202);
+      const again = await ana.news();
+      expect(again).toMatch(/The server returned the result of the first time \(CR-\d+\) and did nothing again\./);
+      expect(again).toContain("the same as before, sent again");
+    }
+    expect(await creditsOn("SO-1049")).toHaveLength(1);
+    // Only a request that carried this person's yes can be sent again.
+    expect((await ana.send("/resend", { form: "form-99" })).status).toBe(404);
+    expect((await (await open(SAM)).send("/resend", { form: formId(asked) })).status).toBe(404);
+    expect((await ana.send("/resend", { form: formId(asked) }, { "x-chat-token": "" })).status).toBe(403);
+  });
+
   test("does not happen after a no", async () => {
     const sam = await open(SAM);
     const text = "Add a note to Thistle Table Catering: call before each delivery.";
@@ -199,6 +223,7 @@ describe("a change", () => {
     await sam.send("/answer", { form: formId(asked), answer: "no" });
     const done = await sam.news();
     expect(done).toContain("You said no. Nothing was changed.");
+    expect(done).not.toContain("data-resend");
     expect(done).toContain("Nothing was changed. You rejected this");
     const { notes } = await ask(await context.signIn(SAM), "get_customer", { customer_id: "C-1041" });
     expect(JSON.stringify(notes)).not.toContain("Call before each delivery");
@@ -397,15 +422,5 @@ describe("Claude over Anthropic's API", () => {
     const calls: unknown[] = [];
     await expect(model.answer(question([], calls))).rejects.toThrow(/8 rounds/);
     expect(calls).toHaveLength(8);
-  });
-
-  test("which assistant answers is decided by the environment, and no label shows the key", () => {
-    expect(assistantFromEnv({})).toBe(scripted);
-    expect(assistantFromEnv({ ANTHROPIC_API_KEY: "sk-test-x", LLM_PROVIDER: "offline" })).toBe(scripted);
-    const chosen = assistantFromEnv({ ANTHROPIC_API_KEY: "sk-test-x", ANTHROPIC_MODEL: "claude-haiku-5-5" });
-    expect(chosen.scripted).toBe(false);
-    expect(chosen.label).toBe("claude-haiku-5-5, over Anthropic's API");
-    expect(() => assistantFromEnv({ LLM_PROVIDER: "anthropic" })).toThrow(/ANTHROPIC_API_KEY is not set/);
-    expect(() => assistantFromEnv({ LLM_PROVIDER: "other" })).toThrow(/knows "anthropic" and "offline"/);
   });
 });

@@ -2,7 +2,7 @@ import { assistantFromEnv } from "./chat/from-env.ts";
 import { tlsFromFiles } from "./shared/listen.ts";
 import { startStack } from "./stack.ts";
 
-const assistant = assistantFromEnv();
+const assistant = await assistantFromEnv();
 const stack = await startStack({
   ports: { proxy: 8270, instances: [8271, 8272], companyApi: 8273, login: 8274, console: 8275, chat: 8277 },
   assistant,

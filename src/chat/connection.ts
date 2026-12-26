@@ -128,8 +128,49 @@ export class Connection {
     this.#transport = this.#newTransport();
   }
 
+  /** The last request that carried the person's answer to a form, exactly as it went out. */
+  #answered?: { input: string | URL; init: RequestInit };
+
   #newTransport = () =>
-    new StreamableHTTPClientTransport(new URL(this.#options.mcpUrl), { authProvider: this.#provider });
+    new StreamableHTTPClientTransport(new URL(this.#options.mcpUrl), {
+      authProvider: this.#provider,
+      fetch: (input, init) => {
+        if (init?.method === "POST" && typeof init.body === "string" && init.body.includes('"inputResponses"')) {
+          this.#answered = { input, init };
+        }
+        return fetch(input, init);
+      },
+    });
+
+  /** Hands out the answered request of the call that just finished, for sending it again later. */
+  takeAnswered() {
+    const answered = this.#answered;
+    this.#answered = undefined;
+    return answered;
+  }
+
+  /**
+   * Sends an answered request once more, byte for byte: what a client does that never saw the reply. The server has
+   * to return the result of the first time, and change nothing.
+   */
+  async resend({ input, init }: { input: string | URL; init: RequestInit }): Promise<ToolReply> {
+    const response = await fetch(input, init);
+    const text = await response.text();
+    // The reply is one JSON message, bare or as the only event of a stream.
+    const line = text.startsWith("{") ? text : (text.split("\n").findLast((l) => l.startsWith("data:")) ?? "").slice(5);
+    try {
+      const { result, error } = JSON.parse(line);
+      if (!result) return { text: error?.message ?? `The server answered ${response.status}`, isError: true };
+      const parts = (result.content ?? []) as { text?: string }[];
+      return {
+        text: parts.map((part) => part.text ?? "").join("\n"),
+        isError: result.isError === true,
+        data: result.structuredContent,
+      };
+    } catch {
+      return { text: `The server answered ${response.status}`, isError: true };
+    }
+  }
 
   /** Where to send the browser so that the person can sign in. */
   async begin(): Promise<URL> {

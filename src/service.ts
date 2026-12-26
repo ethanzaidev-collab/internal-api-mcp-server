@@ -157,7 +157,7 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
       chatUrl: optional("CHAT_URL") ?? "http://127.0.0.1:8277",
       mcpUrl: optional("PUBLIC_MCP_URL") ?? "http://127.0.0.1:8270/mcp",
       consoleUrl: optional("CONSOLE_URL") ?? "http://127.0.0.1:8275",
-      assistant: assistantFromEnv(),
+      assistant: await assistantFromEnv(),
       personClaim: tokenFormat.personClaim,
     }),
 };

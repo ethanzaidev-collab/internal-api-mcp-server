@@ -193,7 +193,8 @@ describe("a program with a key", () => {
     const key = await makeKey();
     expect(key).toMatch(/^bck_[0-9a-f]{12}_[\w-]{43}$/);
     const stored = JSON.stringify(await db().query("SELECT * FROM agent_keys"));
-    expect(stored).not.toContain(key.split("_")[2]);
+    // The secret is everything after the id. It can hold an underscore itself, so it is not split off at one.
+    expect(stored).not.toContain(key.slice("bck_".length + 13));
     expect((await (await context.console(OLGA)).get("/agents")).body).not.toContain(key);
     expect((await (await context.console(ANA)).get("/agents")).status).toBe(403);
     expect((await submit(ANA, "/agents", { agent: "reporting-bot", decision: "create" })).status).toBe(403);
