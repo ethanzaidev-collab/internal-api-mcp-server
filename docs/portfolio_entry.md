@@ -1,6 +1,6 @@
-# Upwork portfolio entry
+# Portfolio entry
 
-The fields below fit the limits that Upwork's help page on adding a portfolio project (support.upwork.com, article 360016144974) gave on 26 December 2026: a title of up to 70 characters, a role of up to 100, a description of up to 600, and up to five skills. Upwork's own portfolio guide is said to name 40 and 300 for title and description, so a short title and a short description are given too, in case the form refuses the long ones. The numbers are the ones in the README. Keep them in step with it.
+The fields below are kept within the limits of a typical portfolio form: a title of up to 70 characters, a role of up to 100, a description of up to 600, and up to five skills. A short title and a short description are given too, for forms that take only 40 and 300 characters. The numbers are the ones in the README. Keep them in step with it.
 
 ## Title
 
@@ -43,9 +43,9 @@ Pick the closest names the form offers. If it knows "Model Context Protocol", ta
 5. `docs/images/call-log.jpg`. Caption: Every call is logged: who, which tool, which server, and in red the check that stopped it.
 6. Link: https://github.com/ethanzaidev-collab/internal-api-mcp-server
 
-The three further images follow the order of the video. The images are 1920x1079. Upwork recommends 1000x750, so check in the preview what the cover's crop leaves out.
+The three further images follow the order of the video. The images are 1920x1079. A form may crop the cover to 4:3, so check in the preview what the cover's crop leaves out.
 
-Upwork does not allow contact details in portfolio files or on linked sites. The screenshots and the video show the demo's made-up staff (`ana@brindlecask.example` and the like), which are not real addresses but look like them.
+Some sites do not allow contact details in portfolio files or on linked pages. The screenshots and the video show the demo's made-up staff (`ana@brindlecask.example` and the like), which are not real addresses but look like them.
 
 The answers in the video are GPT-6.2 Sol's. The blind test measured Claude Sonnet 5.6. Do not join the two in one sentence.
 
