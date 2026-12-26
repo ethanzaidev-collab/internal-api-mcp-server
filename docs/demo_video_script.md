@@ -38,7 +38,7 @@ Two things in the film are worth knowing about:
 - The model made more calls than the caption's "then the orders" needs: it also opened both orders to list their products. Nothing was cut.
 - After the server refused order SO-1588, the model listed the orders that Sam can see, to look for it there. That call is the second line under the question.
 
-The end card says 384 automated tests, which was the count on the day of recording.
+The end card says 384 automated tests, which was the count when it was recorded. Two were added later that day.
 
 ## If you record it again
 

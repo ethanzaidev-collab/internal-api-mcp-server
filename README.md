@@ -1,6 +1,6 @@
 # Internal API MCP Server
 
-Puts a company's existing REST API behind a remote MCP server, so that people can ask Claude, ChatGPT or Cursor about customers, orders and sales. Everybody signs in, everybody sees only what they are allowed to see, and nothing is changed until the person has confirmed it.
+Puts a company's existing REST API behind a remote MCP server, so that people can ask an AI assistant about customers, orders and sales. Everybody signs in, everybody sees only what they are allowed to see, and nothing is changed until the person has confirmed it.
 
 This is a personal demo project on synthetic data. Brindlecask Supply, its customers and its staff are made up.
 
@@ -45,7 +45,7 @@ A person's role decides which of them exist for that person. Long lists come in 
 ## How it works
 
 ```
- Claude, Cursor, the chat window            login service, or Keycloak
+ Codex, the chat window, ...                login service, or Keycloak
         │  MCP over HTTP,                      │ signs people in, issues tokens,
         │  with the person's token             │ publishes the keys to check them with
         ▼                                      ▼
@@ -178,7 +178,16 @@ These times are for the whole call, company API included, over 15 seconds per ro
 
 The last column needs test tools, prompts and resources that a test server brings along and this one does not have. So this is not a full conformance claim.
 
-**Clients.** The tests use the client of the MCP TypeScript SDK, and the chat window in this repository is built on it. The MCP Inspector 2.20.0 was tried by hand on its command line, in both protocol revisions: registration, sign-in, reading, and a credit that was then approved on the console. Claude, ChatGPT, Cursor and VS Code were not tried.
+**Clients.** Which MCP clients have been connected to this server, and which have not:
+
+| Client                                                 | What was tried                                                                                                                                                    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The client of the MCP TypeScript SDK                   | Everything. The tests use it, and the chat window is built on it                                                                                                  |
+| MCP Inspector 2.20.0, on its command line              | By hand, in both protocol revisions: registration, sign-in, reading, and a credit that was then approved on the console                                           |
+| Codex CLI 0.147.0, with gpt-5.6-luna on a ChatGPT plan | By hand, on 26 December 2026: registration, sign-in, a question that took five tool calls, and a credit approved on the console, whose number Codex then reported |
+| Claude, the ChatGPT app, Cursor, VS Code               | Not tried. The ChatGPT app cannot open an address on your own machine: it needs a public HTTPS address or OpenAI's tunnel                                         |
+
+In the trial with Codex, a script filled in the sign-in page and pressed the button on the console. Codex was given the link to the console, not the form. The trial also found a fault. Codex asks for the scopes that the login service lists in its metadata, and never for more. The list left out the two scopes of the MCP server, so Codex could read and not change anything. They are listed now, and `tests/login.test.ts` checks it. The credit was made before that fix, by naming the scopes on the command line. After it, two sign-ins without naming them were offered both.
 
 ## What is sent to the model
 
@@ -240,7 +249,9 @@ Sign in with an address from `config/people.json` and the password `brindlecask-
 
 **As separate containers, with PostgreSQL:** `npm run setup` writes `.env` with new secrets, then `docker compose up --build`. Stop one of the two server containers while you use it: the other one goes on. The chat window is not one of the containers. `npm run chat` starts it next to them, on your machine, where an MCP client lives.
 
-**For a client on your own machine:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
+**From Codex:** with the server running, `codex mcp add brindlecask --url http://127.0.0.1:8270/mcp` opens the sign-in page. `codex mcp logout brindlecask` and `codex mcp remove brindlecask` undo it.
+
+**Over stdio, for one person:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
 
 **With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs six people in through Keycloak's own pages and checks twelve things, from what Ana sees to a credit that Maya approves. With Keycloak, start the chat window as `PERSON_CLAIM=email npm run chat`.
 
@@ -255,7 +266,7 @@ TEST_DATABASE_URL=postgresql://... npm test      # the same tests on PostgreSQL
 
 The tests start the real services on free ports and go through real sign-ins. For each of the eight people with data access they compare every tool with an answer worked out from the raw records, including every one of the 80 customers and 600 orders, their own and everybody else's.
 
-On every push, CI runs lint, the type check, all 384 tests on the embedded database and again on PostgreSQL 17, the demo path and the conformance suite, with Node 22 and Node 24. The replay of the blind test is one of the tests.
+On every push, CI runs lint, the type check, all 386 tests on the embedded database and again on PostgreSQL 17, the demo path and the conformance suite, with Node 22 and Node 24. The replay of the blind test is one of the tests.
 
 ## Known limits
 
@@ -273,6 +284,7 @@ On every push, CI runs lint, the type check, all 384 tests on the embedded datab
 - Traces were checked against a test receiver that reads the OpenTelemetry JSON format, not against a tracing product.
 - Over stdio, a changed policy applies from the next connection on, not the next call.
 - On the last page of a long list, `complete` is still false, because one page is not the whole result, and there is no handle for a next page. One model remarked that the page "was still marked incomplete". It had fetched everything.
+- Codex 0.147.0 does not ask for a scope that it was not given at sign-in. Somebody who unticks changes on the consent page, and wants them later, has to sign in again.
 - The chat window is for trying the server, not for production: conversations live in memory and end with the process.
 - Of the three ways to connect a model, one has been run against the real service: a ChatGPT plan, with gpt-6.2-sol, on 26 December 2026. The two with an API key are written from Anthropic's and OpenAI's public documentation and tested against stand-ins only.
 - The blind test measured Claude Sonnet 5.6 and nothing else. How another model uses the tools is not measured.
@@ -309,7 +321,7 @@ src/service.ts     one part per container
 src/stdio.ts       the same tools over stdio, for one person
 config/            policy, people, allowed apps, the Keycloak realm
 eval/              questions, scoring rules, recorded blind runs, replay, latency and load
-tests/             384 tests
+tests/             386 tests
 scripts/           setup, certificates, conformance run, Keycloak check
 tools/demo/        records the demo video from the running app
 docs/              video, screenshots, security review

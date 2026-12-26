@@ -149,6 +149,16 @@ export function createLoginService(options: LoginOptions): Express {
     },
   });
 
+  // oidc-provider lists only its own scopes in the metadata. Some clients ask for what is listed there and never for
+  // more, so without the MCP server's scopes they could read and not change anything.
+  provider.use(async (ctx, next) => {
+    await next();
+    if (ctx.oidc?.route === "discovery") {
+      const body = ctx.body as { scopes_supported: string[] };
+      body.scopes_supported.push(READ_SCOPE, WRITE_SCOPE);
+    }
+  });
+
   const failures = new Map<string, number[]>();
   const recentFailures = (login: string) =>
     (failures.get(login) ?? []).filter((at) => at > Date.now() - FAILURE_WINDOW_MS);

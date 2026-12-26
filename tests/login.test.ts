@@ -96,6 +96,19 @@ test("a client that registered for reading can ask to write later", async () => 
   expect(page.body).toContain("Sign in");
 });
 
+// Codex asks for exactly the scopes that this document lists, and does not ask for more later when a tool needs it.
+test.each(["oauth-authorization-server", "openid-configuration"])(
+  "a client that asks for every scope in %s can read and prepare changes",
+  async (document) => {
+    const metadata = await json(await fetch(`${context.stack.issuer}/.well-known/${document}`));
+    expect(metadata.scopes_supported).toEqual(["openid", "offline_access", "orders.read", "orders.write"]);
+    const { url, redeem } = await begin({ scope: metadata.scopes_supported.join(" ") });
+    const answer = await signInAt(url, { person: ANA, password: password() });
+    const granted = claims((await redeem(answer.get("code"))).access_token).scope.split(" ");
+    expect(granted).toEqual(expect.arrayContaining(["orders.read", "orders.write"]));
+  },
+);
+
 test("a code works once, and only with its verifier", async () => {
   const wrong = await begin();
   const first = await signInAt(wrong.url, { person: ANA, password: password() });
