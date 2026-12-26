@@ -1,8 +1,11 @@
+import { createChat } from "../src/chat/app.ts";
+import { scripted } from "../src/chat/script.ts";
 import { ScriptedBrowser as Browser, connectAs, type FormFiller, type ScriptedBrowser } from "../src/client/session.ts";
+import { listen } from "../src/shared/listen.ts";
 
 /**
  * Goes through the real path with Keycloak as the identity system: sign-in on Keycloak's own pages, access by
- * group, a credit above the limit, and its approval in the console. Run it against
+ * group, a credit above the limit, its approval in the console, and the chat window. Run it against
  *
  *   docker compose -f compose.yaml -f compose.keycloak.yaml up --build
  */
@@ -85,6 +88,36 @@ check("Olga, in /it, reads the call log", calls.body.includes("change approved")
 const ben = new Browser();
 const denied = await signIn(ben, `${CONSOLE}/approvals/${asked.action_id}`, at("ben"));
 check("Ben, in /sales-south, cannot see the request", denied.status === 404, denied.status);
+
+// The chat window, started here next to the containers as `npm run chat` would: an MCP client that learns from
+// Keycloak's ID token who signed in.
+const chatUrl = "http://127.0.0.1:8277";
+const window = await listen(8277);
+window.serve(createChat({ chatUrl, mcpUrl: MCP, consoleUrl: CONSOLE, assistant: scripted, personClaim: "email" }));
+const fiona = new Browser();
+const home = await signIn(fiona, `${chatUrl}/signin`, at("fiona")).then(() => fiona.open(chatUrl));
+const shown = /<h2>Signed in<\/h2><p>([^<]*)<\/p><p class="quiet">([^<]*)</.exec(home.body)?.slice(1) ?? [];
+check("the chat window signs Fiona in through Keycloak and knows her address", shown[1] === at("fiona"), shown);
+const headers = {
+  cookie: fiona.cookies,
+  "content-type": "application/json",
+  "x-chat-token": / data-token="([^"]+)"/.exec(home.body)?.[1] ?? "",
+};
+const question = JSON.stringify({ text: "Who is the contact at Quill Hearth Canteen?" });
+await fetch(`${chatUrl}/ask`, { method: "POST", headers, body: question });
+let answer = "";
+for (let seen = 0, busy = true; busy; ) {
+  const response = await fetch(`${chatUrl}/events?after=${seen}`, { headers });
+  const news = (await response.json()) as { items: { html: string }[]; next: number; busy: boolean };
+  answer += news.items.map((item) => item.html).join("");
+  [seen, busy] = [news.next, news.busy];
+}
+check(
+  "and answers her from the server, in all four regions",
+  answer.includes("The contact at Quill Hearth Canteen is"),
+  answer.slice(-300),
+);
+await window.close();
 
 await ana.client.close();
 await sam.client.close();

@@ -11,6 +11,7 @@
   "scripts": {
     "start": "tsx --env-file-if-exists=.env src/start.ts",
     "demo": "tsx src/client/demo.ts",
+    "chat": "tsx --env-file-if-exists=.env src/service.ts chat",
     "stdio": "tsx --env-file-if-exists=.env src/stdio.ts",
     "setup": "tsx scripts/setup.ts",
     "lint": "biome check .",
@@ -27,6 +28,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4",
+    "@fontsource-variable/archivo": "6.0.0",
     "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/express": "2.0.3",
     "@modelcontextprotocol/node": "2.1.3",

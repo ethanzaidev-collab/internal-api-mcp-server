@@ -2,6 +2,9 @@ import { randomBytes } from "node:crypto";
 import type { JWK } from "jose";
 import { Approvals } from "./actions/approvals.ts";
 import { Ledger } from "./actions/ledger.ts";
+import { createChat } from "./chat/app.ts";
+import type { Assistant } from "./chat/assistant.ts";
+import { scripted } from "./chat/script.ts";
 import { type CompanyApiOptions, createCompanyApi } from "./company-api/app.ts";
 import { generateDataset } from "./company-api/dataset.ts";
 import { createConsole } from "./console/app.ts";
@@ -13,7 +16,7 @@ import { announcerFor, createInstance } from "./mcp/instance.ts";
 import { type Policy, policyFromFile } from "./mcp/policy.ts";
 import type { TokenFormat } from "./mcp/tokens.ts";
 import { createProxy } from "./proxy/app.ts";
-import { configFile, type Person, readClients, readPeople } from "./shared/config-files.ts";
+import { configFile, type Person, readClients, readMeasured, readPeople } from "./shared/config-files.ts";
 import { listen, type Tls } from "./shared/listen.ts";
 import { Signer } from "./shared/signer.ts";
 import { createTracer, NO_TRACING } from "./shared/tracing.ts";
@@ -22,7 +25,7 @@ import { CallLog } from "./store/call-log.ts";
 import { type Database, openDatabase } from "./store/database.ts";
 import type { RateLimit } from "./store/rate-limiter.ts";
 
-const ANY_PORT = { proxy: 0, instances: [0, 0], companyApi: 0, login: 0, console: 0 };
+const ANY_PORT = { proxy: 0, instances: [0, 0], companyApi: 0, login: 0, console: 0, chat: 0 };
 
 export interface StackOptions {
   ports?: typeof ANY_PORT;
@@ -47,6 +50,8 @@ export interface StackOptions {
   approvalWebhook?: string;
   /** Where to send traces, as OTLP over HTTP. */
   otlpEndpoint?: string;
+  /** What answers in the chat window. Default: the script that needs no model. */
+  assistant?: Assistant;
   /** Lets tests put something between the server and the company API. */
   wrapApi?: (api: CompanyApi) => CompanyApi;
 }
@@ -56,6 +61,8 @@ export interface Stack {
   mcpUrl: string;
   issuer: string;
   consoleUrl: string;
+  /** The chat window, an MCP client like any other. */
+  chatUrl: string;
   companyApiUrl: string;
   password: string;
   /** The login service's private key. Tests sign their forged tokens with it. */
@@ -69,7 +76,7 @@ export interface Stack {
 
 /**
  * Starts everything in one process, on loopback, with secrets made up for this run: the simulated company API, the
- * login service, two server instances behind a proxy, and the console. Each part still only knows the others by
+ * login service, two server instances behind a proxy, the console and the chat window. Each part still only knows the others by
  * URL, as it does when they run as separate containers.
  */
 export async function startStack(options: StackOptions = {}): Promise<Stack> {
@@ -96,6 +103,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     const login = await open(ports.login, options.tls);
     const consoleServer = await open(ports.console, options.tls);
     const proxy = await open(ports.proxy, options.tls);
+    const chat = await open(ports.chat, options.tls);
     const mcpUrl = `${proxy.url}/mcp`;
 
     companyApi.serve(
@@ -185,6 +193,16 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
           groupsOf: (person) => new Admission(db).groupsOf(person),
         }),
         log,
+        measured: readMeasured(),
+      }),
+    );
+    chat.serve(
+      createChat({
+        chatUrl: chat.url,
+        mcpUrl,
+        consoleUrl: consoleServer.url,
+        assistant: options.assistant ?? scripted,
+        personClaim: options.tokenFormat?.personClaim,
       }),
     );
     const { url: issuer } = login;
@@ -192,6 +210,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       mcpUrl,
       issuer,
       consoleUrl: consoleServer.url,
+      chatUrl: chat.url,
       companyApiUrl: companyApi.url,
       password,
       signingKey,

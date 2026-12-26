@@ -1,7 +1,9 @@
 import express, { type Express, type Request, type Response } from "express";
+import type { PublishedRun } from "../../eval/report.ts";
 import type { Approvals } from "../actions/approvals.ts";
 import type { Ledger } from "../actions/ledger.ts";
 import { AGENT_PREFIX, accessFor, type Policy } from "../mcp/policy.ts";
+import { serveFont } from "../shared/look.ts";
 import type { Signer } from "../shared/signer.ts";
 import { Admission, AgentKeys } from "../store/admission.ts";
 import type { CallLog } from "../store/call-log.ts";
@@ -13,6 +15,7 @@ import {
   approvalsPage,
   callsPage,
   connectionsPage,
+  measuredPage,
   messagePage,
   peoplePage,
   signedOutPage,
@@ -27,6 +30,8 @@ export interface ConsoleOptions extends SessionOptions {
   ledger: Ledger;
   approvals: Approvals;
   log: CallLog;
+  /** The scores of the blind test, for the page that shows them. */
+  measured?: PublishedRun[];
 }
 
 const PAGE = 50;
@@ -51,13 +56,14 @@ export function createConsole(options: ConsoleOptions): Express {
       "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     });
     const foreign = req.headers.host !== host || (req.headers.origin !== undefined && req.headers.origin !== origin);
     if (foreign) res.status(403).send(messagePage("Not allowed", "This request came from somewhere else."));
     else next();
   });
 
+  serveFont(app);
   app.get("/healthz", (_req, res) => {
     res.json({ status: "ok" });
   });
@@ -216,6 +222,13 @@ export function createConsole(options: ConsoleOptions): Express {
     "/usage",
     forViewer(true, async (viewer, _req, res) => {
       res.send(usagePage(viewer, await log.usage(7)));
+    }),
+  );
+
+  app.get(
+    "/measured",
+    forViewer(true, async (viewer, _req, res) => {
+      res.send(measuredPage(viewer, options.measured ?? []));
     }),
   );
 

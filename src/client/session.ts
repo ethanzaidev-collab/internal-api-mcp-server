@@ -17,6 +17,11 @@ export class ScriptedBrowser {
   /** The Origin header that a browser sends along with a form from the page that is open now. */
   #formOrigin = "null";
 
+  /** What this browser would send as its Cookie header, for requests that a page's script makes. */
+  get cookies(): string {
+    return [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  }
+
   /** A second browser with the same cookies, as somebody would have who copied them. */
   copy(): ScriptedBrowser {
     const other = new ScriptedBrowser();
@@ -36,7 +41,7 @@ export class ScriptedBrowser {
         body,
         redirect: "manual",
         headers: {
-          cookie: [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+          cookie: this.cookies,
           ...(body && { origin: this.#formOrigin }),
         },
       });

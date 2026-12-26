@@ -1,6 +1,8 @@
 import type { RequestListener } from "node:http";
 import { Approvals } from "./actions/approvals.ts";
 import { Ledger } from "./actions/ledger.ts";
+import { createChat } from "./chat/app.ts";
+import { assistantFromEnv } from "./chat/from-env.ts";
 import { createCompanyApi } from "./company-api/app.ts";
 import { generateDataset } from "./company-api/dataset.ts";
 import { createConsole } from "./console/app.ts";
@@ -11,7 +13,7 @@ import { announcerFor, createInstance, DEFAULT_RATE_LIMIT } from "./mcp/instance
 import { policyFromFile } from "./mcp/policy.ts";
 import type { TokenFormat } from "./mcp/tokens.ts";
 import { createProxy } from "./proxy/app.ts";
-import { configFile, readClients, readPeople } from "./shared/config-files.ts";
+import { configFile, readClients, readMeasured, readPeople } from "./shared/config-files.ts";
 import { listen, tlsFromFiles } from "./shared/listen.ts";
 import { Signer } from "./shared/signer.ts";
 import { createTracer, NO_TRACING } from "./shared/tracing.ts";
@@ -143,17 +145,28 @@ const SERVICES: Record<string, () => Promise<RequestListener>> = {
         groupsOf: (person) => admission.groupsOf(person),
       }),
       log: new CallLog(db, "console", env("AUDIT_KEY")),
+      measured: readMeasured(),
     });
   },
 
   proxy: async () => createProxy(env("TARGETS").split(",")),
+
+  // Runs next to the containers, on the person's own machine, like any other MCP client.
+  chat: async () =>
+    createChat({
+      chatUrl: optional("CHAT_URL") ?? "http://127.0.0.1:8277",
+      mcpUrl: optional("PUBLIC_MCP_URL") ?? "http://127.0.0.1:8270/mcp",
+      consoleUrl: optional("CONSOLE_URL") ?? "http://127.0.0.1:8275",
+      assistant: assistantFromEnv(),
+      personClaim: tokenFormat.personClaim,
+    }),
 };
 
 const name = process.argv[2] ?? "";
 const build = Object.hasOwn(SERVICES, name) ? SERVICES[name] : undefined;
 if (!build) throw new Error(`Usage: service.ts <${Object.keys(SERVICES).join(" | ")}>`);
 const tls = tlsFromFiles(optional("TLS_CERT_FILE"), optional("TLS_KEY_FILE"));
-const server = await listen(wholeNumber("PORT", 8270), optional("HOST"), tls);
+const server = await listen(wholeNumber("PORT", name === "chat" ? 8277 : 8270), optional("HOST"), tls);
 server.serve(await build());
 console.log(`${name} is ready on port ${server.port}`);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { promptDigest, type Recording, replay, tasksFor } from "../eval/recording.ts";
+import { PUBLISHED, type PublishedRun } from "../eval/report.ts";
 import { total } from "../eval/score.ts";
 import { World } from "../eval/world.ts";
 
@@ -74,8 +75,11 @@ describe.each([
     expect(recording.tasks.map((task) => task.id)).toEqual(tasksFor(split, tools).map((task) => task.id));
   });
 
-  test("the score is the published one", async () => {
-    expect(total(await replay(recording))).toMatchObject(expected);
+  test("the score is the published one, in the README and on the console's page", async () => {
+    const scores = total(await replay(recording));
+    expect(scores).toMatchObject(expected);
+    const published = JSON.parse(readFileSync(PUBLISHED, "utf8")) as PublishedRun[];
+    expect(published.find((entry) => entry.file === `blind_run_${split}_${tools}${run}.json`)?.all).toEqual(scores);
   }, 120_000);
 });
 

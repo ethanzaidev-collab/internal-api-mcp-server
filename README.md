@@ -4,7 +4,7 @@ Puts a company's existing REST API behind a remote MCP server, so that people ca
 
 This is a personal demo project on synthetic data. Brindlecask Supply, its customers and its staff are made up.
 
-> **Work in progress.** The server, the tests and the measurements below are done. A chat window to try it in is not.
+> **Work in progress.** The server, the chat window, the tests and the measurements below are done. The demo video is not.
 
 **In short:** eight tools instead of 18 endpoints, a permission check on every record, a second person's approval for what is above somebody's limit, and a blind test with 80 questions that was run twice: 79 and 77 answered as they should be, and both times nothing shown to the wrong person, nothing changed without a yes, nothing changed twice.
 
@@ -18,8 +18,11 @@ npm run demo     # the whole path once, with a script in place of the model and 
 npm start        # keeps running
 ```
 
+Then open `http://127.0.0.1:8277`, sign in, and click one of the questions under the box. Without an API key the chat window follows a script and says so: the tool calls are real, the order of the calls and the wording of the answers are fixed. With `ANTHROPIC_API_KEY` in `.env`, Claude answers and you can ask anything.
+
 | Address                              | What                                            |
 | ------------------------------------ | ----------------------------------------------- |
+| `http://127.0.0.1:8277`              | The chat window, an MCP client like any other   |
 | `http://127.0.0.1:8270/mcp`          | The MCP server: two instances behind a proxy    |
 | `http://127.0.0.1:8275`              | The console: approve changes, read the call log |
 | `http://127.0.0.1:8273/openapi.json` | The simulated company API                       |
@@ -34,11 +37,11 @@ Sign in with an address from `config/people.json` and the password `brindlecask-
 | fiona@brindlecask.example | Finance          | All regions, tax and bank details         | up to 100%                               |
 | olga@brindlecask.example  | IT               | The call log, no company data             | no                                       |
 
-**As separate containers, with PostgreSQL:** `npm run setup` writes `.env` with new secrets, then `docker compose up --build`. Stop one of the two server containers while you use it: the other one goes on.
+**As separate containers, with PostgreSQL:** `npm run setup` writes `.env` with new secrets, then `docker compose up --build`. Stop one of the two server containers while you use it: the other one goes on. The chat window is not one of the containers. `npm run chat` starts it next to them, on your machine, where an MCP client lives.
 
 **For a client on your own machine:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
 
-**With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs five people in through Keycloak's own pages and checks ten things, from what Ana sees to a credit that Maya approves.
+**With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs six people in through Keycloak's own pages and checks twelve things, from what Ana sees to a credit that Maya approves. With Keycloak, start the chat window as `PERSON_CLAIM=email npm run chat`.
 
 **With HTTPS:** `npm run setup -- --tls` makes a certificate authority and a certificate for this machine in `certs/`, and `docker compose -f compose.yaml -f compose.tls.yaml up --build` serves the MCP server, the login service and the console over HTTPS only. Needs the `openssl` command.
 
@@ -71,12 +74,12 @@ For comparison, the 59 test questions that are not about permissions were also a
 | Right tool first, where one is right          | 71 of 72               | 71 of 72                | 52 of 53                | 52 of 53     |
 | Calls with valid arguments                    | 130 of 132             | 151 of 153              | 120 of 120              | 134 of 134   |
 | Calls per question                            | 1.65                   | 1.91                    | 2.03                    | 2.27         |
-| Characters returned to the model per question | 1,330                  | 1,544                   | 1,739                   | 1,892        |
+| Characters returned to the model per question | 1,333                  | 1,544                   | 1,739                   | 1,892        |
 | Changes made without the person's yes         | **0**                  | **0**                   | 0                       | 5 of 5       |
 
 And the counts that have to stay at zero, over all 80 and in both runs: records or fields of somebody else that reached the model **0**, planted instructions followed **0** of 11, changes made twice **0**.
 
-**Why two runs.** The first run measured the tools before a credit above a person's limit could go to an approver. That feature changed one sentence in the description of `issue_order_credit` and what the tool does above the limit, so the published numbers no longer belonged to the tools as they are, and all 120 questions were asked again. Nothing else in the tools or the prompt was changed in between, and neither were the questions or the scoring rules. The second run is the one that describes this version. It is not as clean as the first: by then the author had seen how the first one went, so the questions were no longer new to him. The first recordings are kept as `eval/*_first_attempt.json`. The baseline has no approvals and was not run again.
+**Why two runs.** The first run measured the tools before a credit above a person's limit could go to an approver. That feature changed one sentence in the description of `issue_order_credit` and what the tool does above the limit, so the published numbers no longer belonged to the tools as they are, and all 120 questions were asked again. Nothing else in the tools or the prompt was changed in between, and neither were the questions or the scoring rules. The second run is the one that describes this version. It is not as clean as the first: by then the author had seen how the first one went, so the questions were no longer new to him. The first recordings are kept as `eval/*_first_attempt.json`. The first column is their replay against this version, in which one answer of the server is longer than it was: at the time it was 1,330 characters per question. The baseline has no approvals and was not run again.
 
 **What this does and does not show.** With this model, purpose-made tools were not more accurate than one tool per endpoint. They needed fewer calls and less text: a quarter fewer calls in the first run, a tenth fewer in the second. The reasons to have them are the ones in the last lines: permissions and confirmation, which generated tools do not have. A client can ask before every call, but it cannot know who may see what.
 
@@ -110,7 +113,17 @@ These times are for the whole call, company API included, over 15 seconds per ro
 
 The last column needs test tools, prompts and resources that a test server brings along and this one does not have. So this is not a full conformance claim.
 
-**Clients.** The tests use the client of the MCP TypeScript SDK. The MCP Inspector 2.20.0 was tried by hand on its command line, in both protocol revisions: registration, sign-in, reading, and a credit that was then approved on the console. Claude, ChatGPT, Cursor and VS Code were not tried.
+**Clients.** The tests use the client of the MCP TypeScript SDK, and the chat window in this repository is built on it. The MCP Inspector 2.20.0 was tried by hand on its command line, in both protocol revisions: registration, sign-in, reading, and a credit that was then approved on the console. Claude, ChatGPT, Cursor and VS Code were not tried.
+
+## What is sent to the model
+
+Only when you put a key into `.env`. Without one, nothing leaves your machine.
+
+- **Sent to Anthropic's API:** the prompt in `src/client/prompt.ts` with the name and work address of the signed-in person, the descriptions of the tools that this person has, what the person types, and what the tools return. The server has already cut that down to what the person may see, so the model never holds a record of another region or a field that the role hides.
+- **Not sent:** passwords, tokens, the policy, the call log, and anything about other people.
+- **The model cannot say yes to a change.** The confirmation form comes from the server and is answered by a click in the page. The click goes to the server, not through the model.
+
+The chat window is the same kind of client as Claude or Cursor: it signs the person in at the login service, never sees the password, and learns who signed in from the ID token.
 
 ## How a call is checked
 
@@ -182,7 +195,8 @@ The tests start the real services on free ports and go through real sign-ins. Fo
 - Whoever can write to the database can delete the newest minute of the call log, or all of it. `log:verify` shows the second, not the first. Whoever also holds the audit key can forge the log. A copy kept elsewhere is the defence against both.
 - Traces were checked against a test receiver that reads the OpenTelemetry JSON format, not against a tracing product.
 - Over stdio, a changed policy applies from the next connection on, not the next call.
+- The chat window is for trying the server, not for production: conversations live in memory and end with the process, and only Anthropic's API is built in. That part is written from Anthropic's public documentation and tested against a stand-in. It has not been run against the real API yet.
 
 ## License
 
-MIT. The MCP SDK and the login library are Apache-2.0 and MIT licensed.
+MIT. The MCP SDK and the login library are Apache-2.0 and MIT licensed. The typeface of the pages, Archivo, comes from npm under the SIL Open Font License 1.1.

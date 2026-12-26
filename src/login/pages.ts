@@ -1,30 +1,31 @@
 import { html, trusted } from "../shared/html.ts";
+import { BASE_STYLE } from "../shared/look.ts";
 import { SCOPE_LABELS } from "../shared/scopes.ts";
 
 const STYLE = `
-  :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #1d2521; background: #eef1ee; }
-  body { margin: 0; display: grid; place-items: center; min-height: 100vh; }
-  main { background: #fff; border-top: 4px solid #1f5a41; padding: 2rem; width: min(26rem, calc(100vw - 6rem)); }
-  h1 { font-size: 1.35rem; line-height: 1.3; margin: 0 0 1rem; }
+  :root { font-size: 16px; background: #eef1ee; }
+  body { display: grid; place-items: center; min-height: 100vh; }
+  main { background: #fff; border-top: 3px solid var(--ink); padding: 2rem 2.25rem 2.25rem; width: min(25rem, calc(100vw - 6rem)); }
+  .mark { font-stretch: 75%; font-weight: 800; font-size: 1.25rem; margin: 0 0 1.5rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 1rem; }
   label { display: block; margin: 1rem 0 .25rem; font-weight: 600; }
-  input:not([type=checkbox]) { box-sizing: border-box; width: 100%; padding: .6rem; font: inherit; border: 1px solid #8b9690; }
+  input:not([type=checkbox], [type=hidden]) { box-sizing: border-box; width: 100%; }
   li { margin: .5rem 0; } ul { padding-left: 1.2rem; }
   li label { display: inline; font-weight: 400; }
-  button { font: inherit; padding: .6rem 1.1rem; margin: 1.5rem .75rem 0 0; border: 1px solid #1f5a41; background: #1f5a41; color: #fff; }
-  button.plain { background: none; color: #1f5a41; }
-  .error { border-left: 4px solid #b3341f; padding-left: .75rem; }
-  .quiet { color: #56625b; font-size: .9rem; } code { overflow-wrap: anywhere; }
+  button { margin: 1.5rem .75rem 0 0; }
+  .error { border-left: 3px solid var(--stop); padding-left: .75rem; }
+  .quiet { font-size: .9rem; margin-bottom: 0; } code { overflow-wrap: anywhere; }
 `;
 
 const page = (title: string, body: ReturnType<typeof html>) =>
   html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>${title}</title><style>${trusted(STYLE)}</style>
-</head><body><main>${body}</main></body></html>`.text;
+<title>${title}</title><style>${trusted(BASE_STYLE + STYLE)}</style>
+</head><body><main><p class="mark">Brindlecask Supply</p>${body}</main></body></html>`.text;
 
 export const signInPage = (uid: string, people: { id: string; name: string }[], error?: string) =>
   page(
     "Sign in to Brindlecask Supply",
-    html`<h1>Sign in to Brindlecask Supply</h1>
+    html`<h1>Sign in</h1>
 ${error && html`<p class="error" role="alert">${error}</p>`}
 <form method="post" action="/interaction/${uid}/login">
 <label for="login">Work email</label>

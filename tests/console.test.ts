@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeAll, expect, test } from "vitest";
 import { ScriptedBrowser } from "../src/client/session.ts";
 import { ANA, ask, FIONA, OLGA, post, refusal, SAM, useStack } from "./support/harness.ts";
@@ -182,4 +183,26 @@ test("after signing out, the browser has to sign in again, and the session is go
   expect(await sessions()).toBe(before - 1);
   const page = await sam.browser.open(url("/login?switch=1"));
   expect(page.body).toContain('name="password"');
+});
+
+test("a finished change says what it became in words, not in the company system's field names", async () => {
+  const { action_id } = await propose(FIONA, 2);
+  const fiona = await context.console(FIONA);
+  const page = await fiona.decide(action_id, "approve");
+  expect(page.body).toMatch(/<dt>Credit number<\/dt><dd>CR-\d+<\/dd>/);
+  expect(page.body).not.toMatch(/credit_id|order_id|amount_usd/);
+  // Decided: no longer the yellow sheet that asks for a decision.
+  expect(page.body).toContain('class="sheet settled"');
+});
+
+test("the blind test's scores are on a page for administrators, as the recordings replay", async () => {
+  const published = JSON.parse(readFileSync(new URL("../eval/published.json", import.meta.url), "utf8"));
+  const latest = published.find((run: { file: string }) => run.file === "blind_run_test_designed.json");
+  const page = await olga.get("/measured");
+  expect(page.status).toBe(200);
+  expect(page.body).toContain(`<td class="number">${latest.all.complete[0]} of ${latest.all.complete[1]}</td>`);
+  expect(page.body).toContain(`<td class="number">${latest.all.calls_per_task.toFixed(2)}</td>`);
+  // The baseline changed records without asking. That is the one number in red.
+  expect(page.body.match(/<td class="number stopped">/g)).toHaveLength(1);
+  expect((await ana.get("/measured")).status).toBe(403);
 });

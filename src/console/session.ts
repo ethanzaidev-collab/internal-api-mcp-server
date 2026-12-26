@@ -42,7 +42,7 @@ function readCookie(req: Request, name: string): string {
 /** Only pages of the console itself, so that a link cannot use the sign-in to send somebody elsewhere. */
 const safeReturn = (path: unknown) =>
   typeof path === "string" &&
-  /^\/((actions|approvals)(\/act_[\w-]{22})?|calls|usage|connections|people|agents)?$/.test(path)
+  /^\/((actions|approvals)(\/act_[\w-]{22})?|calls|usage|connections|people|agents|measured)?$/.test(path)
     ? path
     : "/";
 

@@ -3,6 +3,7 @@ import express, { type Express, type Response } from "express";
 import type { JWK } from "jose";
 import Provider, { errors, type Interaction } from "oidc-provider";
 import type { Person } from "../shared/config-files.ts";
+import { serveFont } from "../shared/look.ts";
 import { READ_SCOPE, SCOPE_LABELS, WRITE_SCOPE } from "../shared/scopes.ts";
 import { sameSecret } from "../shared/secrets.ts";
 import { type ClientRules, LOCAL_CLIENTS, metadataDocumentAllowed, redirectAllowed } from "./clients.ts";
@@ -95,9 +96,17 @@ export function createLoginService(options: LoginOptions): Express {
     // What a company's identity system would say about the person: who they are, and the groups they are in.
     findAccount: (_ctx, sub) =>
       people.some((p) => p.id === sub)
-        ? { accountId: sub, claims: () => ({ sub, ...(groupsOf(sub) && { groups: groupsOf(sub) }) }) }
+        ? {
+            accountId: sub,
+            claims: () => ({
+              sub,
+              name: people.find((p) => p.id === sub)?.name,
+              ...(groupsOf(sub) && { groups: groupsOf(sub) }),
+            }),
+          }
         : undefined,
-    claims: { openid: ["sub", "groups"] },
+    // An app that asks for "openid" learns who signed in from the ID token. The access token is not the app's to read.
+    claims: { openid: ["sub", "name", "groups"] },
     conformIdTokenClaims: false,
     extraTokenClaims: (_ctx, token) => {
       const groups = "accountId" in token && token.accountId ? groupsOf(token.accountId) : undefined;
@@ -153,7 +162,7 @@ export function createLoginService(options: LoginOptions): Express {
       .set("Referrer-Policy", "no-referrer")
       .set(
         "Content-Security-Policy",
-        `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${target}; frame-ancestors 'none'; base-uri 'none'`,
+        `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'${target}; frame-ancestors 'none'; base-uri 'none'`,
       )
       .type("html")
       .send(body);
@@ -186,6 +195,7 @@ export function createLoginService(options: LoginOptions): Express {
     if (req.headers.host === host) next();
     else res.status(403).json({ error: "Unknown host" });
   });
+  serveFont(app);
 
   // A client may leave the scope out, or ask for one that does not exist here. OAuth then wants a default, and without
   // one oidc-provider turns the person away right after they signed in. The default is the smallest scope.

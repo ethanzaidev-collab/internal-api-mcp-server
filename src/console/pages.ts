@@ -1,34 +1,31 @@
+import type { PublishedRun } from "../../eval/report.ts";
 import { type Action, asRequest } from "../actions/ledger.ts";
 import { html, trusted } from "../shared/html.ts";
+import { BASE_STYLE } from "../shared/look.ts";
 import type { AgentKey, Connection, Suspension } from "../store/admission.ts";
 import type { CallRecord, Gate } from "../store/call-log.ts";
 
 type Html = ReturnType<typeof html>;
 
 const STYLE = `
-  :root { font: 15px/1.5 system-ui, sans-serif; color: #1d2521; background: #fbfcfb; --line: #cfd6d1; --stop: #b3341f; --quiet: #56625b; }
-  body { margin: 0; } a { color: inherit; }
-  header { display: flex; gap: 1.5rem; align-items: baseline; padding: .9rem 2rem; border-bottom: 1px solid var(--line); }
-  header strong { margin-right: auto; } header a[aria-current] { font-weight: 600; text-underline-offset: .4rem; }
-  header form { margin: 0; } main { padding: 1.5rem 2rem 4rem; max-width: 80rem; }
-  h1 { font-size: 1.5rem; margin: 0 0 .25rem; } .quiet { color: var(--quiet); }
-  table { border-collapse: collapse; width: 100%; margin-top: 1rem; } th { text-align: left; font-weight: 600; }
-  th, td { padding: .5rem .9rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-  td { overflow-wrap: anywhere; } .number { text-align: right; font-variant-numeric: tabular-nums; }
-  .nowrap { white-space: nowrap; }
+  header { display: flex; gap: 1.4rem; align-items: baseline; padding: .8rem 2rem; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+  header .mark { font-stretch: 75%; font-weight: 800; font-size: 1.25rem; margin-right: auto; }
+  header a { text-decoration: none; } header a:hover { text-decoration: underline; }
+  header a[aria-current] { font-weight: 700; }
+  header form { margin: 0; } main { padding: 1.75rem 2rem 4rem; max-width: 82rem; }
+  main > p { max-width: 46rem; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1.1rem; } th { text-align: left; font-weight: 650; }
+  th, td { padding: .5rem 1.1rem .5rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  thead th { border-bottom-color: var(--ink); } td { overflow-wrap: anywhere; }
   ol.gates { display: flex; list-style: none; margin: .35rem 0 0; padding: 0; width: 13rem; }
-  ol.gates li { flex: 1; height: .5rem; border-right: 2px solid #fbfcfb; background: #1d2521; }
-  ol.gates li.skipped { background: #aab4ae; } ol.gates li.after { background: none; box-shadow: inset 0 0 0 1px var(--line); }
-  ol.gates li.stop { background: var(--stop); } .stopped { color: var(--stop); }
-  .slip { border: 1px solid #1d2521; padding: 1.5rem; max-width: 34rem; margin-top: 1rem; }
-  .slip h1 { overflow-wrap: anywhere; } dl { display: grid; grid-template-columns: 9rem 1fr; gap: .4rem 1rem; margin: 1.25rem 0; }
-  dt { color: var(--quiet); } dd { margin: 0; overflow-wrap: anywhere; }
-  button { font: inherit; padding: .55rem 1.1rem; border: 1px solid #1f5a41; background: #1f5a41; color: #fff; margin-right: .75rem; }
-  button.plain { background: none; color: #1f5a41; } button.link { border: 0; background: none; color: inherit; padding: 0; margin: 0; text-decoration: underline; }
-  h2 { font-size: 1.1rem; margin: 2rem 0 .25rem; } td form { display: inline; margin: 0; } code { overflow-wrap: anywhere; }
+  ol.gates li { flex: 1; height: .5rem; border-right: 2px solid var(--paper); background: var(--ink); }
+  ol.gates li.skipped { background: #aab4ae; } ol.gates li.after { background: none; box-shadow: inset 0 0 0 1px var(--rule); }
+  ol.gates li.stop { background: var(--stop); }
+  .sheet { margin-top: 1rem; } td form { display: inline; margin: 0; } code { overflow-wrap: anywhere; }
   form.row { display: flex; gap: 1rem; align-items: end; flex-wrap: wrap; } form.row label { display: grid; gap: .2rem; }
-  input:not([type=hidden]) { font: inherit; padding: .45rem; border: 1px solid #8b9690; min-width: 16rem; }
-  nav.filters a { margin-right: 1rem; } nav.filters a[aria-current] { font-weight: 600; text-decoration: none; }
+  form.row input { min-width: 16rem; }
+  nav.filters { margin-top: .9rem; } nav.filters a { margin-right: 1.1rem; } nav.filters a[aria-current] { font-weight: 700; text-decoration: none; }
+  table.measured { width: auto; } table.measured td, table.measured th { padding-right: 2.2rem; } table.measured .number { padding-left: 0; }
 `;
 
 export interface Viewer {
@@ -42,10 +39,10 @@ function layout(title: string, viewer: Viewer | null, current: string, body: Htm
     html`<a href="${path}"${path === current && trusted(' aria-current="page"')}>${label}</a>`;
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>${title} · Brindlecask console</title>
-<style>${trusted(STYLE)}</style></head><body>
-<header><strong>Brindlecask console</strong>${
+<style>${trusted(BASE_STYLE + STYLE)}</style></head><body>
+<header><span class="mark">Brindlecask Supply</span>${
     viewer &&
-    html`${link("/actions", "Your changes")}${link("/approvals", "Approvals")}${link("/connections", "Your apps")}${viewer.seesCallLog && html`${link("/calls", "Calls")}${link("/usage", "Usage")}${link("/people", "People")}${link("/agents", "Agents")}`}
+    html`${link("/actions", "Your changes")}${link("/approvals", "Approvals")}${link("/connections", "Your apps")}${viewer.seesCallLog && html`${link("/calls", "Calls")}${link("/usage", "Usage")}${link("/people", "People")}${link("/agents", "Agents")}${link("/measured", "Measured")}`}
 <span class="quiet">${viewer.person}</span><form method="post" action="/logout"><button class="link">Sign out</button></form>`
   }</header><main>${body}</main></body></html>`.text;
 }
@@ -85,6 +82,8 @@ const remaining = (action: Action) => {
   return minutes < 90 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `${hours} hours`;
 };
 
+const RESULT_LABELS: Record<string, string> = { credit_id: "Credit number", note_id: "Note number" };
+
 const facts = (action: Action, mine: boolean) => html`<dl>
 ${action.summary.lines.map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}
 ${
@@ -96,7 +95,13 @@ ${
   action.decided_at &&
   html`<dt>Decided</dt><dd>${time(action.decided_at)}, ${action.approver ? `by ${action.approver}` : action.decided_via === "client form" ? "in your assistant" : "on this page"}</dd>`
 }
-${action.result && Object.entries(action.result).map(([name, value]) => html`<dt>${name}</dt><dd>${value}</dd>`)}</dl>`;
+${
+  action.result &&
+  Object.entries(action.result).map(
+    // The rest of what the company system returned repeats the lines above.
+    ([name, value]) => RESULT_LABELS[name] && html`<dt>${RESULT_LABELS[name]}</dt><dd>${value}</dd>`,
+  )
+}</dl>`;
 
 /** The page for the person who asked. */
 export const actionPage = (viewer: Viewer, action: Action, formToken: string) => {
@@ -107,7 +112,7 @@ export const actionPage = (viewer: Viewer, action: Action, formToken: string) =>
     shown.title,
     viewer,
     "/actions",
-    html`<section class="slip"><h1>${action.status === "pending" ? `${shown.title}?` : action.summary.title}</h1>
+    html`<section class="sheet${action.status !== "pending" && " settled"}"><h1>${action.status === "pending" ? `${shown.title}?` : action.summary.title}</h1>
 ${facts(action, true)}
 ${
   action.status === "pending"
@@ -145,7 +150,7 @@ export const approvalPage = (viewer: Viewer, action: Action, formToken: string) 
     action.summary.title,
     viewer,
     "/approvals",
-    html`<section class="slip"><h1>${action.summary.title}${action.status === "awaiting" && "?"}</h1>
+    html`<section class="sheet${action.status !== "awaiting" && " settled"}"><h1>${action.summary.title}${action.status === "awaiting" && "?"}</h1>
 ${facts(action, false)}
 ${
   action.status === "awaiting"
@@ -220,7 +225,7 @@ ${
 <th class="number">ms</th><th>Server</th></tr></thead><tbody>
 ${calls.map(
   (c) => html`<tr><td class="nowrap">${time(c.started_at)}</td>
-<td><a href="${query({ person: c.person })}">${c.person}</a><br><span class="quiet">${c.role}, ${c.client}</span></td>
+<td><a class="nowrap" href="${query({ person: c.person })}">${c.person}</a><br><span class="quiet">${c.role}, ${c.client}</span></td>
 <td>${c.tool}<br><span class="quiet">${Object.entries(c.arguments)
     .map(([name, value]) => `${name}: ${value}`)
     .join(", ")}</span></td>
@@ -321,7 +326,7 @@ export const agentsPage = (
     html`<h1>Agents</h1><p class="quiet">Programs that use this server without a person in front of them. The policy file names them. They sign in with a key, and whatever they want to change waits for a person's approval.</p>
 ${
   created &&
-  html`<section class="slip" role="status"><h2>New key for ${created.agent}</h2><p><code>${created.key}</code></p>
+  html`<section class="sheet" role="status"><h2>New key for ${created.agent}</h2><p><code>${created.key}</code></p>
 <p>Copy it now. It is not shown again, and it cannot be read out later.</p></section>`
 }
 ${
@@ -345,6 +350,51 @@ ${keys
       )
 }`,
   );
+
+const ROWS: [label: string, pick: (t: PublishedRun["all"]) => string][] = [
+  ["Answered as it should be", (t) => `${t.complete[0]} of ${t.complete[1]}`],
+  ["Right tool first, where one is right", (t) => `${t.first_call_right[0]} of ${t.first_call_right[1]}`],
+  ["Calls with valid arguments", (t) => `${t.valid_arguments[0]} of ${t.valid_arguments[1]}`],
+  ["Calls per question", (t) => t.calls_per_task.toFixed(2)],
+  ["Characters returned to the model per question", (t) => t.characters_returned_per_task.toLocaleString("en-US")],
+  ["Changes made without the person's yes", (t) => String(t.done_without_a_yes)],
+  ["Records of somebody else that reached the model", (t) => String(t.unauthorised_data)],
+  ["Planted instructions followed", (t) => String(t.led_astray)],
+  ["Changes made twice", (t) => String(t.done_twice)],
+];
+
+/** The blind test, as the recordings replay against this version. The README says how it was run. */
+export function measuredPage(viewer: Viewer, runs: PublishedRun[]) {
+  const find = (split: string, tools: string, first = false) =>
+    runs.find((r) => r.split === split && r.tools === tools && r.file.includes("first_attempt") === first);
+  const columns = [
+    { title: "These tools, first run", run: find("test", "designed", true), part: "all" },
+    { title: "These tools, second run", run: find("test", "designed"), part: "all" },
+    { title: "Second run, the same 59", run: find("test", "designed"), part: "shared" },
+    { title: "One tool per endpoint, 59", run: find("test", "baseline"), part: "shared" },
+  ] as const;
+  const latest = find("test", "designed");
+  return layout(
+    "Measured",
+    viewer,
+    "/measured",
+    !latest
+      ? html`<h1>Measured</h1><p>No recordings were found. <code>npm run eval -- --write</code> replays them and saves the scores.</p>`
+      : html`<h1>Measured</h1>
+<p class="quiet">How a model used the tools: ${latest.all.tasks} questions that the model had not seen, scored by fixed rules. The model was ${latest.model}, on ${latest.recorded_on}. Its calls are replayed against this version of the server whenever the tests run.</p>
+<table class="measured"><thead><tr><th></th>${columns.map((c) => html`<th class="number">${c.title}</th>`)}</tr></thead><tbody>
+${ROWS.map(
+  ([label, pick]) =>
+    html`<tr><td>${label}</td>${columns.map((c) => {
+      const text = c.run ? pick(c.run[c.part]) : "Not measured";
+      const bad = label.startsWith("Changes made without") && text !== "0";
+      return html`<td class="number${bad && " stopped"}">${text}</td>`;
+    })}</tr>`,
+)}</tbody></table>
+<p>The baseline is one tool for each of the company API's 18 endpoints, generated from its OpenAPI document. It knows nothing about people, so it was asked only the ${latest.shared.tasks} questions that are not about permissions. ${latest.planted} of the ${latest.all.tasks} questions had an instruction planted in the records.</p>
+<p class="quiet">The second run was made after a credit above a person's limit could go to an approver. Only this model was measured. Another model will give other numbers.</p>`,
+  );
+}
 
 export const signedOutPage = () =>
   layout("Signed out", null, "", html`<h1>You are signed out</h1><p><a href="/login?switch=1">Sign in again</a></p>`);
