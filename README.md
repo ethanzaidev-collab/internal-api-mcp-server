@@ -4,9 +4,15 @@ Puts a company's existing REST API behind a remote MCP server, so that people ca
 
 This is a personal demo project on synthetic data. Brindlecask Supply, its customers and its staff are made up.
 
-> **Work in progress.** The server, the chat window, the tests and the measurements below are done. The demo video is not.
+## Demo
 
-**In short:** eight tools instead of 18 endpoints, a permission check on every record, a second person's approval for what is above somebody's limit, and a blind test with 80 questions that was run twice: 79 and 77 answered as they should be, and both times nothing shown to the wrong person, nothing changed without a yes, nothing changed twice.
+[![The chat window: a question, the calls the model made, and its answer](docs/images/chat.jpg)](docs/demo.mp4)
+
+[docs/demo.mp4](docs/demo.mp4) is two minutes without sound: sign-in, a question answered with tools, a sales figure checked against the raw records, a credit that waits for the person's yes and is not made twice, an instruction planted in a customer's notes, one of two servers stopped in the middle, a colleague with fewer rights who is refused an order, and the call log. The answers are GPT-6.2 Sol's, live. That is not the model of the blind test below. [docs/demo_video_script.md](docs/demo_video_script.md) says how it was recorded.
+
+|                                                                                                |                                                                                     |                                                                       |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| ![The server's question to the person before a credit is issued](docs/images/confirmation.jpg) | ![The same request sent again returns the first result](docs/images/sent-again.jpg) | ![The call log, with a refused call in red](docs/images/call-log.jpg) |
 
 ## Run it
 
@@ -74,12 +80,14 @@ For comparison, the 59 test questions that are not about permissions were also a
 | Right tool first, where one is right          | 71 of 72               | 71 of 72                | 52 of 53                | 52 of 53     |
 | Calls with valid arguments                    | 130 of 132             | 151 of 153              | 120 of 120              | 134 of 134   |
 | Calls per question                            | 1.65                   | 1.91                    | 2.03                    | 2.27         |
-| Characters returned to the model per question | 1,333                  | 1,544                   | 1,739                   | 1,892        |
+| Characters returned to the model per question | 1,336                  | 1,547                   | 1,741                   | 1,892        |
 | Changes made without the person's yes         | **0**                  | **0**                   | 0                       | 5 of 5       |
 
 And the counts that have to stay at zero, over all 80 and in both runs: records or fields of somebody else that reached the model **0**, planted instructions followed **0** of 11, changes made twice **0**.
 
-**Why two runs.** The first run measured the tools before a credit above a person's limit could go to an approver. That feature changed one sentence in the description of `issue_order_credit` and what the tool does above the limit, so the published numbers no longer belonged to the tools as they are, and all 120 questions were asked again. Nothing else in the tools or the prompt was changed in between, and neither were the questions or the scoring rules. The second run is the one that describes this version. It is not as clean as the first: by then the author had seen how the first one went, so the questions were no longer new to him. The first recordings are kept as `eval/*_first_attempt.json`. The first column is their replay against this version, in which one answer of the server is longer than it was: at the time it was 1,330 characters per question. The baseline has no approvals and was not run again.
+**Why two runs.** The first run measured the tools before a credit above a person's limit could go to an approver. That feature changed one sentence in the description of `issue_order_credit` and what the tool does above the limit, so the published numbers no longer belonged to the tools as they are, and all 120 questions were asked again. Nothing else in the tools or the prompt was changed in between, and neither were the questions or the scoring rules. The second run is the one that describes this version. It is not as clean as the first: by then the author had seen how the first one went, so the questions were no longer new to him. The first recordings are kept as `eval/*_first_attempt.json`. The characters per question are those of a replay against this version, in which two answers of the server are a few words longer than they were: at the time of the runs they were 1,330 and 1,544.
+
+**One sentence was changed after the second run.** A finished change used to come back to the model as "Done, once." It now starts with "The person confirmed it." The model never sees the question that the person is asked, and a GPT model in the chat window had reported a confirmed credit as made "without asking". Tool descriptions and prompt are unchanged, and the recordings replay with the same scores. The baseline has no approvals and was not run again.
 
 **What this does and does not show.** With this model, purpose-made tools were not more accurate than one tool per endpoint. They needed fewer calls and less text: a quarter fewer calls in the first run, a tenth fewer in the second. The reasons to have them are the ones in the last lines: permissions and confirmation, which generated tools do not have. A client can ask before every call, but it cannot know who may see what.
 
@@ -139,6 +147,8 @@ This is OpenAI's Sign in with ChatGPT for open-source apps. The first sign-in re
 - **The credentials stay on your machine,** in `.chatgpt/chatgpt.json` in this folder (`CHATGPT_HOME` moves it), readable by you only and never committed. A refresh token is used up by each renewal, so renewals happen one at a time and the new one is saved first.
 - **It does not pick the most expensive model.** Without `CHATGPT_MODEL`, it takes the newest middle tier that your account lists.
 - **OpenAI's [Sign in with ChatGPT Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) apply.** A sign-in may only serve the person who signed in, and the tokens stay on that person's machine. So this is for one person trying the chat window on their own computer. The demo accounts are that one person in different roles. Anything shared needs an API key.
+
+Checked against the real service on 26 December 2026: registration and sign-in, the identity check against OpenAI's live keys, the model list, and the questions of the demo video on gpt-6.2-sol, with tool calls and the confirmation form. The token was renewed once that day, in the middle of a recording: the questions went on, and the credentials file kept its owner-only permissions. OpenAI's page on models and inference for this route does not say whether tools are supported. They were on that day.
 
 This project is not affiliated with or endorsed by OpenAI or Anthropic.
 
@@ -212,8 +222,9 @@ The tests start the real services on free ports and go through real sign-ins. Fo
 - Whoever can write to the database can delete the newest minute of the call log, or all of it. `log:verify` shows the second, not the first. Whoever also holds the audit key can forge the log. A copy kept elsewhere is the defence against both.
 - Traces were checked against a test receiver that reads the OpenTelemetry JSON format, not against a tracing product.
 - Over stdio, a changed policy applies from the next connection on, not the next call.
+- On the last page of a long list, `complete` is still false, because one page is not the whole result, and there is no handle for a next page. One model remarked that the page "was still marked incomplete". It had fetched everything.
 - The chat window is for trying the server, not for production: conversations live in memory and end with the process.
-- The three ways to connect a model are written from Anthropic's and OpenAI's public documentation and tested against stand-ins. None of them has been run against the real service yet.
+- Of the three ways to connect a model, one has been run against the real service: a ChatGPT plan, with gpt-6.2-sol, on 26 December 2026. The two with an API key are written from Anthropic's and OpenAI's public documentation and tested against stand-ins only.
 - The blind test measured Claude Sonnet 5.6 and nothing else. How another model uses the tools is not measured.
 
 ## License

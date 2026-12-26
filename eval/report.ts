@@ -69,7 +69,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   if (args.includes("--write")) {
     if (only) throw new Error("--write saves every recording. Leave the filter out.");
-    writeFileSync(PUBLISHED, `${JSON.stringify(runs, null, 2)}\n`);
+    // Pairs of numbers on one line, as the formatter of this repository wants them.
+    const text = JSON.stringify(runs, null, 2).replace(/\[\s+(\d+),\s+(\d+)\s+\]/g, "[$1, $2]");
+    writeFileSync(PUBLISHED, `${text}\n`);
     console.log(`\nSaved ${runs.length} runs to eval/published.json`);
   }
   process.exit(0);

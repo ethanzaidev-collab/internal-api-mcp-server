@@ -131,7 +131,17 @@ describe("a question", () => {
   test("about another region ends with nothing found, whoever asks", async () => {
     const ana = await open(ANA);
     expect(await ana.say("Who is the contact at Quill Hearth Canteen?")).toContain("I found no Quill Hearth Canteen");
+    // Asked for by its number, the record is refused in the server, and the page shows where the call stopped.
+    const refused = await ana.say("Show me customer C-1002.");
+    expect(refused).toContain('<details class="call stopped"');
+    expect(refused).toContain("That was not possible. The server says:");
+    expect(refused).not.toContain("Quill Hearth Canteen");
+    const order = await ana.say("What is in order SO-1588?");
+    expect(order).toContain('<details class="call stopped"');
+    expect(order).not.toContain("Fern Oven Canteen");
     const ben = await open(BEN);
+    expect(await ben.say("Show me customer C-1002.")).toContain("Quill Hearth Canteen, South.");
+    expect(await ben.say("What is in order SO-1588?")).toContain("Order SO-1588 of Fern Oven Canteen, $2,145.70:");
     const html = await ben.say("Who is the contact at Quill Hearth Canteen?");
     const customer = data.customers.find((c) => c.name === "Quill Hearth Canteen");
     expect(html).toContain(customer?.contact_name);
@@ -287,7 +297,7 @@ describe("what the page shows", () => {
     );
     expect(text).toContain("<p>Total <strong>$10.00</strong></p>");
     expect(text).toContain('<th class="number">Sales</th>');
-    expect(text).toContain('<td>May</td><td class="number">$4.00</td>');
+    expect(text).toContain('<td class="nowrap">May</td><td class="number">$4.00</td>');
     expect(text).toContain("<ol><li>one</li><li>two</li></ol><ul><li>a</li><li>b</li></ul>");
   });
 

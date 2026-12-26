@@ -22,7 +22,7 @@ const STYLE = `
   .turn p, .turn ul, .turn ol { margin: 0 0 .6rem; max-width: 44rem; } .turn ul, .turn ol { padding-left: 1.2rem; }
   .turn table { border-collapse: collapse; margin: .2rem 0 .8rem; }
   .turn th, .turn td { padding: .25rem 1.5rem .25rem 0; border-bottom: 1px solid var(--rule); text-align: left; }
-  .turn td.number, .turn th.number { text-align: right; padding-right: 0; padding-left: 1.5rem; }
+  .turn td.number, .turn th.number { text-align: right; padding-right: 0; padding-left: 1.5rem; } .turn td { vertical-align: top; }
   .call, .sheet, .problem { margin: 0 0 .5rem 6.5rem; }
   #transcript > .call, #transcript > .problem { max-width: 44rem; } #transcript > * { scroll-margin: 1rem; }
   .call { border-left: 2px solid var(--ink); font-size: .93rem; }
@@ -193,9 +193,11 @@ export function renderAnswer(text: string): Html {
       const [head = "", ...rows] = take((l) => /^\s*\|.*\|\s*$/.test(l)).filter((l) => !/^[\s|:-]+$/.test(l));
       const body = rows.map(cells);
       const right = cells(head).map((_, column) => body.length > 0 && body.every((row) => numeric(row[column] ?? "")));
-      const cls = (column: number) => right[column] && trusted(' class="number"');
+      // Short cells stay on one line, so that a date or an order number is not broken in two.
+      const cls = (column: number, cell = "") =>
+        right[column] ? trusted(' class="number"') : cell.length <= 24 && trusted(' class="nowrap"');
       blocks.push(html`<table><thead><tr>${cells(head).map((cell, c) => html`<th${cls(c)}>${inline(cell)}</th>`)}</tr></thead>
-<tbody>${body.map((row) => html`<tr>${row.map((cell, c) => html`<td${cls(c)}>${inline(cell)}</td>`)}</tr>`)}</tbody></table>`);
+<tbody>${body.map((row) => html`<tr>${row.map((cell, c) => html`<td${cls(c, cell)}>${inline(cell)}</td>`)}</tr>`)}</tbody></table>`);
     } else if (/^\s*[-*•]\s+/.test(line)) {
       blocks.push(
         html`<ul>${take((l) => /^\s*[-*•]\s+/.test(l)).map((l) => html`<li>${inline(l.replace(/^\s*[-*•]\s+/, ""))}</li>`)}</ul>`,
@@ -232,7 +234,9 @@ const short = (value: unknown) => {
 /** What a call came to, in a few words, from the result itself. */
 function summary(reply: ToolReply): string {
   const data = reply.data ?? {};
-  const more = data.complete === false ? ", more to fetch" : "";
+  // A later page is not the whole result either, but after the last one there is nothing more to fetch.
+  const more =
+    typeof data.next_page_handle === "string" ? ", more to fetch" : data.complete === false ? ", the last page" : "";
   const many = (n: unknown, one: string) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
   if (reply.isError) return "Refused";
   if (Array.isArray(data.customers)) return `${many(data.total, "customer")}${more}`;

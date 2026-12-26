@@ -139,6 +139,27 @@ export const SUGGESTIONS: Script[] = [
     },
   },
   {
+    question: "Show me customer C-1002.",
+    fits: having("get_customer"),
+    async run(call) {
+      const reply = await call("get_customer", { customer_id: "C-1002" });
+      if (reply.isError) return refused(reply);
+      const { name, region, contact_name, phone } = reply.data as Data;
+      return `${name}, ${region}. The contact is ${contact_name}, ${phone}.`;
+    },
+  },
+  {
+    question: "What is in order SO-1588?",
+    fits: having("get_order"),
+    async run(call) {
+      const reply = await call("get_order", { order_id: "SO-1588" });
+      if (reply.isError) return refused(reply);
+      const { customer_name, lines, total_usd } = reply.data as Data;
+      const items = lines.map((line: Data) => `- ${line.quantity} × ${line.product}`);
+      return `Order SO-1588 of ${customer_name}, ${usd(total_usd)}:\n${items.join("\n")}`;
+    },
+  },
+  {
     question: "List all orders.",
     fits: having("list_orders"),
     async run(call) {

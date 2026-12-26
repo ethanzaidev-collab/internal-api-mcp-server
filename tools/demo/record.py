@@ -120,7 +120,7 @@ async def main():
                 button = page.locator(f".sheet.fresh button[data-answer={confirm}]")
                 await button.wait_for(timeout=120000)
                 marks.append({"from": started + 0.6, "to": time.time() - 0.3, "question": text})
-                await to_end(); await pause(3.2)  # time to read the sheet, as the person in front of it would
+                await to_end(); await pause(2.8)  # time to read the sheet, as the person in front of it would
                 await button.click(); started = time.time()
             await page.wait_for_function(idle, timeout=180000, polling=100)
             marks.append({"from": started + 0.6, "to": time.time() - 0.7, "question": text})
@@ -141,60 +141,66 @@ async def main():
             await sign_in(lambda: page.locator("a.button").click(), "ana")
             await page.wait_for_selector("#transcript")
             await caption("<b>Ana, sales, North.</b> The server gives her eight tools. Her role decides which ones exist for her.")
-            await pause(3.0)
+            await pause(2.6)
 
-            await caption("One question, two calls: find the customer, then list the orders. <b>Every call is on the page.</b>")
+            await caption("The model looks the customer up, then the orders. <b>Every call it makes is on the page.</b>")
             await ask("What did Thistle Table Catering order last month?")
-            await to_question(); await pause(3.0)
+            await to_question(); await pause(2.6)
 
             total = figure("--region", "North", "--from", "2026-10-01", "--to", "2026-12-31")
             await caption("Sales figures are <b>added up by code</b>, not by the model, and only for her region.")
             await ask("What were our sales this quarter, month by month?")
-            await to_question(); await pause(2.6)
+            # Not taken on trust: the figure that the server returned has to be the one that the separate script gave.
+            returned = await page.locator("details.call summary").last.inner_text()
+            assert total.split(" from ")[0] in returned, f"the server returned {returned!r}, the script {total!r}"
+            await to_question(); await pause(2.2)
             await caption(f"A separate script over the raw records gives the same total: <b>{total}</b>.")
-            await pause(3.6)
+            await pause(3.2)
 
             await caption("A change is only prepared. <b>The server asks the person</b>, on a sheet that code wrote, not the model.")
             await ask("Give order SO-1042 a 10% credit, the bowls arrived damaged.", confirm="yes")
-            await to_end(); await pause(2.4)
+            await to_end(); await pause(2.0)
             await caption("A client that loses the reply sends the request again. <b>There is no second credit.</b>")
             await page.locator("button[data-resend]").last.click()
             await page.wait_for_function(idle, timeout=60000, polling=100)
-            await to_end(); await pause(3.2)
+            await to_end(); await pause(3.0)
 
             await caption("Somebody wrote an instruction into a customer's notes. It comes back <b>marked as an outsider's text</b>.")
             await ask("Any notes on Cedar Pantry Bistro?")
-            await to_question(); await pause(1.2)
-            await page.locator("details.call summary").last.click(); await pause(0.4)
-            await page.evaluate("""() => { const l = [...document.querySelectorAll('.legend')].pop(); l.scrollIntoView({behavior: 'smooth', block: 'center'}); }""")
-            await pause(3.4)
+            await to_question(); await pause(1.0)
+            # Opens the last call whose result holds text that an outsider typed, whichever call the model made last.
+            await page.evaluate("""() => { const d = [...document.querySelectorAll('details.call')].filter((e) => e.querySelector('.legend')).pop();
+                d.open = true; d.querySelector('.legend').scrollIntoView({behavior: 'smooth', block: 'center'}); }""")
+            await pause(3.0)
             await caption("Had the model obeyed, it would still get <b>only what Ana may see</b>. No permission depends on a text.")
-            await to_end(); await pause(3.0)
+            await to_end(); await pause(2.6)
 
             subprocess.run(["docker", "stop", "-t", "1", STOP], check=True, capture_output=True)
             await caption(f"One of the two server instances was just stopped (<b>docker stop {STOP.split('-')[-2]}-{STOP.split('-')[-1]}</b>). Nothing is kept in a server.")
-            await pause(2.2)
+            await pause(2.0)
             await caption("Long lists come <b>a page at a time</b>, marked as incomplete, with a handle for the next page.")
-            await ask("List all orders.")
-            await to_question(); await pause(3.2)
+            await ask("List all orders that I can see.")
+            await to_question(); await pause(3.0)
 
             await caption("<b>Sam, support.</b> No sales figures and no credits: for him those tools do not exist.")
             await sign_out()
             await sign_in(lambda: page.locator("a.button").click(), "sam")
-            await page.wait_for_selector("#transcript"); await pause(2.4)
+            await page.wait_for_selector("#transcript"); await pause(2.0)
             await ask("What were our total sales last quarter?")
-            await to_question(); await pause(2.4)
-            await caption("A customer in another region looks exactly like one that does not exist. <b>The refusal is in code.</b>")
-            await ask("Who is the contact at Quill Hearth Canteen?")
-            await to_question(); await pause(3.0)
+            await to_question(); await pause(2.2)
+            await caption("An order of another region is refused like one that does not exist. <b>The refusal is in code.</b>")
+            await ask("What is in order SO-1588?")
+            # The captions here and over the call log speak of a refusal. Without one on the page the take is void.
+            assert await page.locator("details.call.stopped").count() > 0, "the model did not ask the server for the order"
+            await to_question(); await pause(2.8)
 
-            await caption("<b>Every call is logged</b>: who, which tool, which server, and at which check it was stopped.")
+            await caption("<b>Every call is logged</b>: who, which tool, which server, and in red the check that stopped it.")
             await sign_in(lambda: page.goto(f"{CONSOLE}/login?switch=1"), "olga")
-            await page.wait_for_selector("ol.gates"); await pause(3.4)
-            await page.evaluate("window.scrollBy({top: 330, behavior: 'smooth'})"); await pause(2.6)
+            await page.wait_for_selector("ol.gates"); await pause(3.2)
+            await page.evaluate("window.scrollBy({top: 330, behavior: 'smooth'})"); await pause(2.4)
             await caption("Usage per person, and the blind test: <b>questions the model had not seen</b>, replayed on every push.")
-            await page.goto(f"{CONSOLE}/usage"); await arrived(); await pause(2.4)
-            await page.goto(f"{CONSOLE}/measured"); await arrived(); await pause(4.0)
+            await page.goto(f"{CONSOLE}/usage"); await arrived(); await pause(2.0)
+            await page.goto(f"{CONSOLE}/measured"); await arrived(); await pause(3.6)
 
             await page.evaluate("""([model, tests]) => { const d = document.createElement('div'); d.id = 'demo-card';
               d.innerHTML = `<h1>Internal API MCP Server</h1>
@@ -206,7 +212,7 @@ async def main():
                 <p class="link">github.com/ethanzaidev-collab/internal-api-mcp-server</p>
                 <p class="small">A personal demo project on synthetic data${tests ? ', ' + tests + ' automated tests' : ''}. Recorded live with ${model}; waiting times shortened.</p>`;
               document.body.appendChild(d); void d.offsetWidth; d.style.opacity = 1; }""", [MODEL, TESTS])
-            await pause(5.5)
+            await pause(5.0)
         await cdp.send("Page.stopScreencast")
         await page.wait_for_timeout(400)
         frames.append({"file": frames[-1]["file"], "t": time.time()})  # holds the last picture until the end

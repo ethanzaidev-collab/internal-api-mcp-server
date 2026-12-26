@@ -93,7 +93,13 @@ export function describeAction(action: Action, approvalUrl?: string): z.input<ty
           "The person approved it, and the company system has not confirmed it yet. It is retried automatically and cannot happen twice. Do not start it again. Call check_action in a moment.",
       };
     case "done":
-      return { ...base, result: result ?? {}, message: "Done, once. Do not repeat it." };
+      // The model never sees the question that the person was asked. Without this sentence, one model reported
+      // the change as made "without asking".
+      return {
+        ...base,
+        result: result ?? {},
+        message: `${approver ? `${approver} approved it` : "The person confirmed it"}. Done, once. Do not repeat it.`,
+      };
     case "rejected":
       return {
         ...base,
