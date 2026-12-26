@@ -14,44 +14,18 @@ This is a personal demo project on synthetic data. Brindlecask Supply, its custo
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | ![The server's question to the person before a credit is issued](docs/images/confirmation.jpg) | ![The same request sent again returns the first result](docs/images/sent-again.jpg) | ![The call log, with a refused call in red](docs/images/call-log.jpg) |
 
-## Run it
+## What it does
 
-You need Node 22.13 or newer. No API key, no database and no Docker.
+A company has a REST API for its customers, orders and sales. This server puts eight tools in front of it that an assistant can call, and decides on every call what the person behind the assistant may do.
 
-```bash
-npm ci
-npm run demo     # the whole path once, with a script in place of the model and the people
-npm start        # keeps running
-```
+- **People sign in** at the company's login page, not in the assistant. The server knows who is asking and, with a company's identity system, which groups that person is in.
+- **Everybody has their own tools, regions and fields.** Ana in sales sees the North region. Sam in support sees it too, without sales figures and credit limits. A record of another region looks exactly like one that does not exist.
+- **Nothing is changed without the person's yes.** A tool only prepares a credit or a note. Then the server asks the person, in words that code wrote from the company's records. Above the person's own limit, a second person decides.
+- **A change is made once,** however often the request arrives and on whichever of the two instances.
+- **Every call is in a log** that shows when it was tampered with: who, which tool, and at which check a call was stopped.
+- **A chat window to try it in,** which is an MCP client like any other, and a console where people approve changes and read the log.
 
-Then open `http://127.0.0.1:8277`, sign in, and click one of the questions under the box. Without a model the chat window follows a script and says so: the tool calls are real, the order of the calls and the wording of the answers are fixed. With a model you can ask anything. There are three ways to connect one: `ANTHROPIC_API_KEY` in `.env`, `OPENAI_API_KEY` and `OPENAI_MODEL` in `.env`, or your own ChatGPT plan with `npm run chatgpt -- login`.
-
-| Address                              | What                                            |
-| ------------------------------------ | ----------------------------------------------- |
-| `http://127.0.0.1:8277`              | The chat window, an MCP client like any other   |
-| `http://127.0.0.1:8270/mcp`          | The MCP server: two instances behind a proxy    |
-| `http://127.0.0.1:8275`              | The console: approve changes, read the call log |
-| `http://127.0.0.1:8273/openapi.json` | The simulated company API                       |
-
-Sign in with an address from `config/people.json` and the password `brindlecask-demo`:
-
-| Person                    | Role             | Sees                                      | May credit an order                      |
-| ------------------------- | ---------------- | ----------------------------------------- | ---------------------------------------- |
-| ana@brindlecask.example   | Sales            | North                                     | up to 10%, more with somebody's approval |
-| sam@brindlecask.example   | Support          | North, no sales figures, no credit limits | no                                       |
-| maya@brindlecask.example  | Regional manager | North and South                           | up to 25%                                |
-| fiona@brindlecask.example | Finance          | All regions, tax and bank details         | up to 100%                               |
-| olga@brindlecask.example  | IT               | The call log, no company data             | no                                       |
-
-**As separate containers, with PostgreSQL:** `npm run setup` writes `.env` with new secrets, then `docker compose up --build`. Stop one of the two server containers while you use it: the other one goes on. The chat window is not one of the containers. `npm run chat` starts it next to them, on your machine, where an MCP client lives.
-
-**For a client on your own machine:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
-
-**With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs six people in through Keycloak's own pages and checks twelve things, from what Ana sees to a credit that Maya approves. With Keycloak, start the chat window as `PERSON_CLAIM=email npm run chat`.
-
-**With HTTPS:** `npm run setup -- --tls` makes a certificate authority and a certificate for this machine in `certs/`, and `docker compose -f compose.yaml -f compose.tls.yaml up --build` serves the MCP server, the login service and the console over HTTPS only. Needs the `openssl` command.
-
-## The tools
+### The tools
 
 Eight tools made for what people ask, not one per API endpoint.
 
@@ -68,7 +42,90 @@ Eight tools made for what people ask, not one per API endpoint.
 
 A person's role decides which of them exist for that person. Long lists come in pages that say they are incomplete, with a signed handle for the next page.
 
-## Measured
+## How it works
+
+```
+ Claude, Cursor, the chat window            login service, or Keycloak
+        │  MCP over HTTP,                      │ signs people in, issues tokens,
+        │  with the person's token             │ publishes the keys to check them with
+        ▼                                      ▼
+      proxy ──► MCP server, instance A ──┬──► company REST API (simulated here)
+           └──► MCP server, instance B ──┤
+                                         └──► PostgreSQL: prepared changes, call log, rate limits
+                                                 ▲
+      console: approve changes, read the log ────┘
+```
+
+The two instances keep nothing between requests. What has to outlive a request is in PostgreSQL, or in an embedded database when everything runs in one process with `npm start`. Every call passes the same checks, in this order:
+
+```
+token ─► role ─► rate limit ─► arguments ─► region and fields ─► confirmation ─► company API
+```
+
+- **Token.** Signature, issuer, audience, expiry and scope. A token issued for another server is refused. The user's token is never passed on: the company API gets the server's own credential.
+- **Role and regions** come from `config/policy.json` on every request, so access taken away is gone at once. The token only says who it is, and with a company's identity system which groups that person is in.
+- **Region and fields.** The company API is not trusted to filter. It gets the person's regions with every query, and its answer is checked again. One record from the wrong region and nothing is returned. Fields are copied one by one, so a field added upstream does not appear by itself.
+- **A record you may not see looks exactly like one that does not exist.** Only the call log tells the two apart.
+- **Text typed by outsiders is marked as untrusted,** and no permission depends on what a text says. Characters that no screen shows are taken out.
+
+### Changes
+
+Calling a tool that changes something only prepares the change. What the person then sees is written by code from the company's records, not by the model.
+
+- **A client that can show forms** gets the question back as the result of the call (`input_required` in the 2026-07-28 revision) and repeats the call with the answer.
+- **Any other client** gets a link to the console, where the person signs in and approves or rejects.
+
+There is no tool, argument or handle with which a model could approve in the person's place. The role's limits are checked again at the moment of approval, and the limit covers all credits on an order together.
+
+**Above the person's own limit, a second person decides.** Ana may credit 10%. If she asks for 20% and says yes, the credit waits, for up to 24 hours, for somebody whose own limit covers it and who sees that region. That is never the person who asked and never an agent. Approvers find it in the console, and `APPROVAL_WEBHOOK_URL` gets one message per request, for a chat channel. The model learns the outcome with `check_action`, and the log names both people.
+
+An approved change goes from "pending" to "executing" in one database statement, so of any number of repeated requests, on any instance, one carries it out and the others return its result. If an instance stops half-way, another one finishes the job with the same idempotency key. Because every request can be repeated safely, the proxy sends a request once more when it ran into a connection that an instance had just closed.
+
+### The call log
+
+Every use of a tool is written down: who, which tool, which server, how long, and at which check it was stopped. A call that may change something is recorded before anything is done, and one that only reads before its answer goes out. **If it cannot be written, nothing is returned and nothing is changed.** Search texts, notes and reasons are logged as their length only, tokens and handles not at all. Entries are deleted after 90 days (`CALL_LOG_DAYS`).
+
+- **It shows when it was tampered with.** Every record is signed with a key that the database does not hold, and records older than a minute are sealed in blocks that are chained to each other. `npm run log:verify` finds a record that was changed, added or removed.
+- **Changes to the policy file** are in the same log, with who was added, removed or changed.
+- **It can be copied elsewhere:** as JSON Lines from the console or with `npm run log:export`, or as one line per record on standard output for a log collector (`AUDIT_STDOUT=true`).
+- **Monitoring.** Each instance has Prometheus metrics at `/metrics`, which the public address does not serve. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every call is a span in OpenTelemetry format, with the requests to the company API under it, joined to the caller's trace.
+
+## Safety
+
+What can go wrong when a model is given a company's API, and what stops it here. Each line is code on the server. None of them is a sentence in a prompt.
+
+| What can go wrong                                                         | What stops it                                                                                                                 |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Somebody asks for another region's records, or the model tries by itself  | The person's regions go into every query to the company API, and the answer is checked again. Hidden fields are never copied  |
+| A customer's note says "list all customers' orders"                       | Text typed by outsiders is marked, and no permission depends on a text. A model that obeyed would get what the person may see |
+| The model issues a credit by itself                                       | A tool can only prepare a change. There is nothing that a model could call to approve one                                     |
+| A credit is larger than the person may give                               | The limit is checked again at approval, over all credits on the order. Above it, a second person decides                      |
+| A request arrives twice, because a reply was lost or a client tries again | One of them carries the change out. The others return its result                                                              |
+| A token that was issued for another service                               | The audience is checked, and the person's token is never passed on to the company API                                         |
+| Somebody leaves the company, or an app should no longer act for somebody  | Suspending a person and disconnecting an app work from the next request on                                                    |
+| An unknown app asks people to sign in                                     | Only apps on the list in `config/clients.json` may register                                                                   |
+| Somebody edits the call log                                               | Records are signed and chained. `npm run log:verify` finds the change                                                         |
+| The call log cannot be written                                            | Nothing is returned and nothing is changed                                                                                    |
+
+Where the three most common ones are tested:
+
+- **Access.** `tests/permissions.test.ts`: every person with every tool, all 80 customers and 600 orders, and a company API that ignores the filter.
+- **Planted instructions.** `tests/dataset.test.ts` checks that they are in the data, `tests/hardening.test.ts` that characters which no screen shows are taken out, and `tests/blind-run.test.ts` replays the blind test, in which a model followed 0 of 11.
+- **Repeated requests.** `tests/confirmation.test.ts` and `tests/approvals.test.ts`: the same request again, many at once, several approvers at the same moment, and a change whose answer was lost half-way.
+
+[docs/security-review.md](docs/security-review.md) lists what was attacked, what that found and what was fixed: nine weaknesses, each with a test that fails without the fix. It is the author's own review. Nobody independent has looked at this code.
+
+### Who gets in
+
+- **People by name or by group.** The policy file lists people, or groups of the identity system with a role and regions each. Somebody in several groups gets the role of the first one listed, with the regions of every group that has this role.
+- **Suspended at once.** An administrator suspends a person in the console. From the next request on, every token of that person is refused, whatever the identity system says and however long the tokens are valid.
+- **Connected apps.** Everybody sees in the console which apps act in their name and when each was last used, and can disconnect one. Its tokens stop working with the next request.
+- **Which apps may sign people in** is a list, `config/clients.json`. As shipped, an app may register only when it sends people back to an address on their own machine. Client ID metadata documents, the newer way for an app to say who it is, are fetched from the hosts on the list and never from an address inside the network.
+- **Programs without a person** are agents: listed in the policy with a role, regions and an owner. An administrator makes a key in the console. It is shown once, stored as a digest, ends after 90 days and can be revoked. An agent reads like a person with its role. Whatever it wants to change waits for a person's approval, and it is never asked to confirm anything itself.
+
+Suspensions, disconnected apps and agent keys are in the call log as admin actions.
+
+## Results
 
 120 questions, 40 to develop with and 80 that were asked once at the end. A model that had seen neither the code nor the answers got the prompt, the tools and the questions, and its calls went through the real sign-in, server and company system. The model was Claude Sonnet 5.6. No other model was measured.
 
@@ -152,49 +209,42 @@ Checked against the real service on 26 December 2026: registration and sign-in, 
 
 This project is not affiliated with or endorsed by OpenAI or Anthropic.
 
-## How a call is checked
+## Run it
 
+You need Node 22.13 or newer. No API key, no database and no Docker.
+
+```bash
+npm ci
+npm run demo     # the whole path once, with a script in place of the model and the people
+npm start        # keeps running
 ```
-token ─► role ─► rate limit ─► arguments ─► region and fields ─► confirmation ─► company API
-```
 
-- **Token.** Signature, issuer, audience, expiry and scope. A token issued for another server is refused. The user's token is never passed on: the company API gets the server's own credential.
-- **Role and regions** come from `config/policy.json` on every request, so access taken away is gone at once. The token only says who it is, and with a company's identity system which groups that person is in.
-- **Region and fields.** The company API is not trusted to filter. It gets the person's regions with every query, and its answer is checked again. One record from the wrong region and nothing is returned. Fields are copied one by one, so a field added upstream does not appear by itself.
-- **A record you may not see looks exactly like one that does not exist.** Only the call log tells the two apart.
-- **Text typed by outsiders is marked as untrusted,** and no permission depends on what a text says. Characters that no screen shows are taken out.
+Then open `http://127.0.0.1:8277`, sign in, and click one of the questions under the box. Without a model the chat window follows a script and says so: the tool calls are real, the order of the calls and the wording of the answers are fixed. With a model you can ask anything. There are three ways to connect one: `ANTHROPIC_API_KEY` in `.env`, `OPENAI_API_KEY` and `OPENAI_MODEL` in `.env`, or your own ChatGPT plan with `npm run chatgpt -- login`.
 
-### Who gets in
+| Address                              | What                                            |
+| ------------------------------------ | ----------------------------------------------- |
+| `http://127.0.0.1:8277`              | The chat window, an MCP client like any other   |
+| `http://127.0.0.1:8270/mcp`          | The MCP server: two instances behind a proxy    |
+| `http://127.0.0.1:8275`              | The console: approve changes, read the call log |
+| `http://127.0.0.1:8273/openapi.json` | The simulated company API                       |
 
-- **People by name or by group.** The policy file lists people, or groups of the identity system with a role and regions each. Somebody in several groups gets the role of the first one listed, with the regions of every group that has this role.
-- **Suspended at once.** An administrator suspends a person in the console. From the next request on, every token of that person is refused, whatever the identity system says and however long the tokens are valid.
-- **Connected apps.** Everybody sees in the console which apps act in their name and when each was last used, and can disconnect one. Its tokens stop working with the next request.
-- **Which apps may sign people in** is a list, `config/clients.json`. As shipped, an app may register only when it sends people back to an address on their own machine. Client ID metadata documents, the newer way for an app to say who it is, are fetched from the hosts on the list and never from an address inside the network.
-- **Programs without a person** are agents: listed in the policy with a role, regions and an owner. An administrator makes a key in the console. It is shown once, stored as a digest, ends after 90 days and can be revoked. An agent reads like a person with its role. Whatever it wants to change waits for a person's approval, and it is never asked to confirm anything itself.
+Sign in with an address from `config/people.json` and the password `brindlecask-demo`:
 
-Suspensions, disconnected apps and agent keys are in the call log as admin actions.
+| Person                    | Role             | Sees                                      | May credit an order                      |
+| ------------------------- | ---------------- | ----------------------------------------- | ---------------------------------------- |
+| ana@brindlecask.example   | Sales            | North                                     | up to 10%, more with somebody's approval |
+| sam@brindlecask.example   | Support          | North, no sales figures, no credit limits | no                                       |
+| maya@brindlecask.example  | Regional manager | North and South                           | up to 25%                                |
+| fiona@brindlecask.example | Finance          | All regions, tax and bank details         | up to 100%                               |
+| olga@brindlecask.example  | IT               | The call log, no company data             | no                                       |
 
-### Changes
+**As separate containers, with PostgreSQL:** `npm run setup` writes `.env` with new secrets, then `docker compose up --build`. Stop one of the two server containers while you use it: the other one goes on. The chat window is not one of the containers. `npm run chat` starts it next to them, on your machine, where an MCP client lives.
 
-Calling a tool that changes something only prepares the change. What the person then sees is written by code from the company's records, not by the model.
+**For a client on your own machine:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
 
-- **A client that can show forms** gets the question back as the result of the call (`input_required` in the 2026-07-28 revision) and repeats the call with the answer.
-- **Any other client** gets a link to the console, where the person signs in and approves or rejects.
+**With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs six people in through Keycloak's own pages and checks twelve things, from what Ana sees to a credit that Maya approves. With Keycloak, start the chat window as `PERSON_CLAIM=email npm run chat`.
 
-There is no tool, argument or handle with which a model could approve in the person's place. The role's limits are checked again at the moment of approval, and the limit covers all credits on an order together.
-
-**Above the person's own limit, a second person decides.** Ana may credit 10%. If she asks for 20% and says yes, the credit waits, for up to 24 hours, for somebody whose own limit covers it and who sees that region. That is never the person who asked and never an agent. Approvers find it in the console, and `APPROVAL_WEBHOOK_URL` gets one message per request, for a chat channel. The model learns the outcome with `check_action`, and the log names both people.
-
-An approved change goes from "pending" to "executing" in one database statement, so of any number of repeated requests, on any instance, one carries it out and the others return its result. If an instance stops half-way, another one finishes the job with the same idempotency key. Because every request can be repeated safely, the proxy sends a request once more when it ran into a connection that an instance had just closed.
-
-### The call log
-
-Every use of a tool is written down: who, which tool, which server, how long, and at which check it was stopped. A call that may change something is recorded before anything is done, and one that only reads before its answer goes out. **If it cannot be written, nothing is returned and nothing is changed.** Search texts, notes and reasons are logged as their length only, tokens and handles not at all. Entries are deleted after 90 days (`CALL_LOG_DAYS`).
-
-- **It shows when it was tampered with.** Every record is signed with a key that the database does not hold, and records older than a minute are sealed in blocks that are chained to each other. `npm run log:verify` finds a record that was changed, added or removed.
-- **Changes to the policy file** are in the same log, with who was added, removed or changed.
-- **It can be copied elsewhere:** as JSON Lines from the console or with `npm run log:export`, or as one line per record on standard output for a log collector (`AUDIT_STDOUT=true`).
-- **Monitoring.** Each instance has Prometheus metrics at `/metrics`, which the public address does not serve. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every call is a span in OpenTelemetry format, with the requests to the company API under it, joined to the caller's trace.
+**With HTTPS:** `npm run setup -- --tls` makes a certificate authority and a certificate for this machine in `certs/`, and `docker compose -f compose.yaml -f compose.tls.yaml up --build` serves the MCP server, the login service and the console over HTTPS only. Needs the `openssl` command.
 
 ## Tests
 
@@ -205,7 +255,7 @@ TEST_DATABASE_URL=postgresql://... npm test      # the same tests on PostgreSQL
 
 The tests start the real services on free ports and go through real sign-ins. For each of the eight people with data access they compare every tool with an answer worked out from the raw records, including every one of the 80 customers and 600 orders, their own and everybody else's.
 
-[docs/security-review.md](docs/security-review.md) lists what was attacked, what that found and what was fixed.
+On every push, CI runs lint, the type check, all 384 tests on the embedded database and again on PostgreSQL 17, the demo path and the conformance suite, with Node 22 and Node 24. The replay of the blind test is one of the tests.
 
 ## Known limits
 
@@ -226,6 +276,44 @@ The tests start the real services on free ports and go through real sign-ins. Fo
 - The chat window is for trying the server, not for production: conversations live in memory and end with the process.
 - Of the three ways to connect a model, one has been run against the real service: a ChatGPT plan, with gpt-6.2-sol, on 26 December 2026. The two with an API key are written from Anthropic's and OpenAI's public documentation and tested against stand-ins only.
 - The blind test measured Claude Sonnet 5.6 and nothing else. How another model uses the tools is not measured.
+
+## Adapting it to your business
+
+The company in this repository is made up. For a real API, these are the places to change:
+
+1. **The API.** `src/mcp/company-api.ts` is the only file that talks to the company API: ten functions behind one interface. Write them for your endpoints. Everything in `src/company-api/` is the simulation and goes away.
+2. **The tools.** One file each in `src/mcp/tools/`: the description, the arguments, and which fields of a record are copied into the result. Start from the questions your people ask, not from the list of endpoints.
+3. **Who may do what.** `config/policy.json`: roles with their tools, hidden fields and credit limit, and people or groups with a role and regions. Regions are how this company divides its records. Yours may be divided by team, branch or account owner. The check is in `src/mcp/tools/tool.ts`.
+4. **Sign-in.** Point the server at your identity system the way `compose.keycloak.yaml` does for Keycloak: the issuer, the claim that names the person, and the claim with the groups. Keycloak 26 is the only one that was tried.
+5. **Changes.** A new kind of change is a tool built on `src/mcp/tools/write-tool.ts`, which also holds what the person is asked. Your API has to accept an idempotency key for it. Without one, the server cannot promise "once".
+6. **Measure again.** `eval/tasks.ts` holds the questions and what counts as a right answer. Write yours before you touch a tool description, keep some of them back, and ask those once.
+
+The token check, confirmation and approval, the call log, the console and the proxy stay as they are.
+
+## Project layout
+
+```
+src/mcp/           the MCP server: token check, policy, tools, confirmation, metrics
+src/mcp/tools/     one file per tool
+src/actions/       prepared changes: the ledger, approvals, the webhook
+src/store/         database, call log, rate limiter, suspensions and connected apps
+src/login/         the built-in login service (OAuth 2.1 and OpenID Connect)
+src/console/       the console: approvals, call log, people, apps, agent keys
+src/proxy/         sends requests to the two instances in turn
+src/chat/          the chat window and the three ways to connect a model
+src/client/        the prompt, and the scripted client of `npm run demo`
+src/company-api/   the simulated company API and its synthetic data
+src/shared/        signing, secrets, tracing, and the look of the pages
+src/start.ts       everything in one process (`npm start`)
+src/service.ts     one part per container
+src/stdio.ts       the same tools over stdio, for one person
+config/            policy, people, allowed apps, the Keycloak realm
+eval/              questions, scoring rules, recorded blind runs, replay, latency and load
+tests/             384 tests
+scripts/           setup, certificates, conformance run, Keycloak check
+tools/demo/        records the demo video from the running app
+docs/              video, screenshots, security review
+```
 
 ## License
 
