@@ -1,5 +1,7 @@
 # Internal API MCP Server
 
+[![tests](https://github.com/ethanzaidev-collab/internal-api-mcp-server/actions/workflows/tests.yml/badge.svg)](https://github.com/ethanzaidev-collab/internal-api-mcp-server/actions/workflows/tests.yml)
+
 Puts a company's existing REST API behind a remote MCP server, so that people can ask an AI assistant about customers, orders and sales. Everybody signs in, everybody sees only what they are allowed to see, and nothing is changed until the person has confirmed it.
 
 This is a personal demo project on synthetic data. Brindlecask Supply, its customers and its staff are made up.
