@@ -61,4 +61,4 @@ Too long for the portfolio form. For a proposal, a cover letter or a profile tha
 
 **Stack.** TypeScript, Node.js, MCP TypeScript SDK 2 (protocol revisions 2026-07-28 and 2025-11-25), Express, OAuth 2.1 and OpenID Connect (oidc-provider, Keycloak), PostgreSQL, Docker Compose, Prometheus metrics, OpenTelemetry traces.
 
-This is a personal demo project on a synthetic dataset. No client data is used. The tests use the MCP SDK's client. Codex CLI and the MCP Inspector were tried by hand. Claude, the ChatGPT app, Cursor and VS Code were not tried as clients.
+This is a personal demo project on a synthetic dataset. No client data is used. The tests use the MCP SDK's client. Codex CLI, the MCP Inspector and the Claude desktop app were tried by hand, the last one over stdio with five read-only questions. Claude Code, the ChatGPT app, Cursor and VS Code were not tried as clients.

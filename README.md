@@ -182,12 +182,13 @@ The last column needs test tools, prompts and resources that a test server bring
 
 **Clients.** Which MCP clients have been connected to this server, and which have not:
 
-| Client                                                 | What was tried                                                                                                                                                    |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The client of the MCP TypeScript SDK                   | Everything. The tests use it, and the chat window is built on it                                                                                                  |
-| MCP Inspector 2.20.0, on its command line              | By hand, in both protocol revisions: registration, sign-in, reading, and a credit that was then approved on the console                                           |
-| Codex CLI 0.147.0, with gpt-5.6-luna on a ChatGPT plan | By hand, on 26 December 2026: registration, sign-in, a question that took five tool calls, and a credit approved on the console, whose number Codex then reported |
-| Claude, the ChatGPT app, Cursor, VS Code               | Not tried. The ChatGPT app cannot open an address on your own machine: it needs a public HTTPS address or OpenAI's tunnel                                         |
+| Client                                                                    | What was tried                                                                                                                                                                               |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The client of the MCP TypeScript SDK                                      | Everything. The tests use it, and the chat window is built on it                                                                                                                             |
+| MCP Inspector 2.20.0, on its command line                                 | By hand, in both protocol revisions: registration, sign-in, reading, and a credit that was then approved on the console                                                                      |
+| Codex CLI 0.147.0, with gpt-5.6-luna on a ChatGPT plan                    | By hand, on 26 December 2026: registration, sign-in, a question that took five tool calls, and a credit approved on the console, whose number Codex then reported                            |
+| Claude desktop app 20.3155.1 on Linux                                     | By hand, on 27 December 2026, over stdio as Ana and read-only: five questions, nine tool calls, all answers right. No sign-in and no changes. [What was asked](docs/claude-desktop-trial.md) |
+| Claude Code, claude.ai's own connectors, the ChatGPT app, Cursor, VS Code | Not tried. claude.ai and the ChatGPT app cannot open an address on your own machine: they need a public HTTPS address, or OpenAI's tunnel for ChatGPT                                        |
 
 In the trial with Codex, a script filled in the sign-in page and pressed the button on the console. Codex was given the link to the console, not the form. The trial also found a fault. Codex asks for the scopes that the login service lists in its metadata, and never for more. The list left out the two scopes of the MCP server, so Codex could read and not change anything. They are listed now, and `tests/login.test.ts` checks it. The credit was made before that fix, by naming the scopes on the command line. After it, two sign-ins without naming them were offered both.
 
@@ -254,6 +255,16 @@ Sign in with an address from `config/people.json` and the password `brindlecask-
 **From Codex:** with the server running, `codex mcp add brindlecask --url http://127.0.0.1:8270/mcp` opens the sign-in page. `codex mcp logout brindlecask` and `codex mcp remove brindlecask` undo it.
 
 **Over stdio, for one person:** `BRINDLECASK_USER=ana@brindlecask.example npm run --silent stdio`. There is no sign-in on this path. The process acts for the person it was started for.
+
+**From the Claude desktop app:** add this to `mcpServers` in `claude_desktop_config.json`, with your own paths, then quit the app completely and open it again. `READ_ONLY` leaves out the tools that change something.
+
+```json
+"brindlecask": {
+  "command": "/path/to/node",
+  "args": ["/path/to/internal-api-mcp-server/node_modules/tsx/dist/cli.mjs", "/path/to/internal-api-mcp-server/src/stdio.ts"],
+  "env": { "BRINDLECASK_USER": "ana@brindlecask.example", "READ_ONLY": "true" }
+}
+```
 
 **With a company's own identity system:** `docker compose -f compose.yaml -f compose.keycloak.yaml up --build` puts Keycloak 26 in the place of the built-in login service (the image is 474 MB). Nobody is named in the policy then: a person's groups in Keycloak decide the role and the regions (`config/policy.groups.json`). `npx tsx scripts/keycloak-check.ts` signs six people in through Keycloak's own pages and checks twelve things, from what Ana sees to a credit that Maya approves. With Keycloak, start the chat window as `PERSON_CLAIM=email npm run chat`.
 
